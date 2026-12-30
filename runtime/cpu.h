@@ -96,6 +96,17 @@ void hook_wait(void);
 void hook_wait_done(void);
 void hook_loop_end(void);
 void hook_scores(void);
+void hook_flippers(void);
+void hook_flippers_done(void);
+void hook_physics(void);
+void hook_physics_done(void);
+void hook_move_begin(void);
+void hook_move_length(void);
+void hook_move_hit(void);
+void hook_move_restart(void);
+void hook_move_rail(void);
+void hook_move_forces(void);
+void hook_move_rest(void);
 
 typedef struct { u32 addr; void (*fn)(void); } rt_func;
 typedef struct { u32 iat; const char *name; void (*fn)(void); } rt_import;

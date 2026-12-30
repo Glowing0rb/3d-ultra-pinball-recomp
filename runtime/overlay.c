@@ -181,10 +181,13 @@ static void overlay_display(void)
         add(g_fps ? 1 : 2, OPTION + 1, 0, b);
         snprintf(b, sizeof b, "Widescreen table       < %s >", g_wide ? "on" : "off");
         add(1, OPTION + 2, 0, b);
+        snprintf(b, sizeof b, "Physics per image      < %s >", g_parts ? "on" : "off");
+        add(g_fps ? 1 : 2, OPTION + 3, 0, b);
         add(0, 0, 0, "");
         add(2, 0, 0, "Higher frame rates smooth the movement of the balls.");
         add(2, 0, 0, "The speed of the game stays the same.");
         add(2, 0, 0, "Widescreen shows scores and messages on the table.");
+        add(2, 0, 0, "Physics per image: flippers and balls react without delay.");
         add(0, 0, 0, "");
         add(1, 1, 0, "Back");
         r = modal("Display options");
@@ -198,7 +201,8 @@ static void overlay_display(void)
             g_fps = caps[i];
             save_int("FrameRate", g_fps);
         } else if (r == OPTION + 1) save_int("VSync", g_vsync = !g_vsync);
-        else save_int("Widescreen", g_wide = !g_wide);
+        else if (r == OPTION + 2) save_int("Widescreen", g_wide = !g_wide);
+        else save_int("FramePhysics", g_parts = !g_parts);
         video_settings();
     }
 }

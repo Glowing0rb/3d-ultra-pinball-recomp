@@ -86,6 +86,12 @@ All of these are off by default. Change them with *F10 → Display options* or i
   and start to move on the screen as soon as the key is pressed; the ball still meets them at the
   next step. Other animations keep their original images.
 - **VSync** (`VSync=0/1`): only together with a higher frame rate.
+- **Physics per image** (`FramePhysics=0/1`): only together with a higher frame rate. The game's
+  physics move the balls up to the time of each image instead of once per step, so the balls are
+  shown without delay and a flipper hits as soon as the key is pressed (at 144 fps after 3 ms on
+  average instead of 12 ms). Speed, gravity and the strength of the flippers stay the same, and so
+  do timers and animations with their 40 steps per second. But a ball does not take exactly the
+  same way as in the original once it has hit something.
 - **Widescreen table** (`Widescreen=0/1`): removes the status panel and shows scores, balls and
   messages on the table instead. The table then has a ratio of about 1.55:1, so 16:10 screens are
   almost filled and 16:9 screens keep narrow borders. Menus and videos stay 4:3.

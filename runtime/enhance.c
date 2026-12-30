@@ -6,6 +6,9 @@
  * sprites are drawn in full resolution on the last image without balls. Moving flippers are
  * blended from their neighbouring images. Afterwards everything the game touched is put back.
  *
+ * Physics per image: optionally the balls are not shown between their last two positions, but the
+ * game's own physics move them up to the time of each image, see "Physics in parts".
+ *
  * Widescreen: the table only fills the upper 416 of 480 lines; the status panel below is cut off and
  * its contents (everything that differs from the empty panel) are drawn over the table. */
 #include "rt.h"
@@ -33,6 +36,14 @@
 #define F_DRAW_BITMAP 0x448f26u
 #define F_DRAW_SPRITE 0x43b992u
 #define F_SAVE_SCORES 0x40744fu
+#define F_PHYSICS 0x41471cu
+#define F_SOUND 0x40c1b0u
+#define A_BALL 0x4686b4u       /* ball that is being calculated */
+#define A_MAGNET 0x45d710u     /* layer of the active magnet or -1 */
+#define A_TABLE 0x45d294u
+#define A_PRESSED 0x46c7c8u    /* flipper keys (or Auto Play) at the last step: left, right */
+#define A_PAUSED 0x46c788u
+#define A_FROZEN 0x46c798u     /* flippers stay where they are */
 #define A_STEP 0x45d2a4u       /* counts the steps */
 #define A_VIEW 0x47619cu       /* camera: matrix +4 (i16, 14 bit), translation +0x4c */
 #define A_VIEW_SHIFT 0x476248u /* scale (shift), centre x, y (i16) */
@@ -43,7 +54,7 @@
 #define A_FLIPPER_KEYS 0x46c8d8u /* virtual keys: left, right */
 #define STEP_MS 25
 
-int g_fps, g_vsync, g_wide; /* g_fps: 0 = as the original, -1 = unlimited, otherwise the cap */
+int g_fps, g_vsync, g_wide, g_parts; /* g_fps: 0 = as the original, -1 = unlimited, otherwise the cap */
 u32 g_frames;
 static int in_loop, waiting, have_balls, busy;
 static int list0, list1;
@@ -66,6 +77,8 @@ void enh_init(void)
     g_vsync = atoi(v) != 0;
     ini_get("PORT.INI", "Port", "Widescreen", "0", v, sizeof v);
     g_wide = atoi(v) != 0;
+    ini_get("PORT.INI", "Port", "FramePhysics", "0", v, sizeof v);
+    g_parts = atoi(v) != 0;
 }
 
 /* Game clock with fractions of a millisecond, in step with ticks() */
@@ -83,6 +96,9 @@ static double fine_ticks(void)
 }
 
 /* ---------------------------------------------------------------- Hooks in the main loop */
+static int parts; /* "Physics in parts" is in use */
+static void parts_step(void);
+static void parts_end(void);
 static u32 layers(void) { u32 n = M32(A_NLAYERS); return n < 256 ? n : 256; }
 
 /* Read the keys at the last moment, so that this step already reacts to them */
@@ -91,6 +107,15 @@ void hook_step(void)
     in_loop = 1, waiting = 0, have_balls = 0;
     sys_events();
     for (u32 i = 0; i < 2; i++) key_seen[i] = user_key_down(M32(A_FLIPPER_KEYS + 4 * i));
+    parts_step();
+}
+static void read_balls(void)
+{
+    for (int i = 0; i < NBALL; i++) {
+        u32 b = A_BALLS + i * BALL_SIZE;
+        cur[i].on = M32(b + 0x84) && !M32(b + 0x7c);
+        for (u32 k = 0; k < 3; k++) cur[i].v[k] = (i16)M16(b + 2 * k), cur[i].p[k] = (i16)M16(b + 6 + 2 * k);
+    }
 }
 void hook_balls(void)
 {
@@ -101,11 +126,7 @@ void hook_balls_done(void)
 {
     list1 = M16(A_COUNT);
     memcpy(prev, cur, sizeof prev);
-    for (int i = 0; i < NBALL; i++) {
-        u32 b = A_BALLS + i * BALL_SIZE;
-        cur[i].on = M32(b + 0x84) && !M32(b + 0x7c);
-        for (u32 k = 0; k < 3; k++) cur[i].v[k] = (i16)M16(b + 2 * k), cur[i].p[k] = (i16)M16(b + 6 + 2 * k);
-    }
+    read_balls();
     have_balls = 1;
 }
 void hook_wait(void)
@@ -122,13 +143,13 @@ void hook_wait_done(void)
     waiting = 0;
 }
 /* The next loop may be on another table */
-void hook_loop_end(void) { in_loop = waiting = have_balls = 0, flush = 1; user_keys_taken(); }
+void hook_loop_end(void) { in_loop = waiting = have_balls = 0, flush = 1; user_keys_taken(); parts_end(); }
 
 /* ---------------------------------------------------------------- Frames between two steps */
 /* Balls that were moved elsewhere (tunnels, new ball) jump there instead of flying across */
 static int moves(int i)
 {
-    if (!prev[i].on || !cur[i].on) return 0;
+    if (parts || !prev[i].on || !cur[i].on) return 0;
     int d = 0, v = 0;
     for (int k = 0; k < 3; k++) {
         int a = abs(cur[i].p[k] - prev[i].p[k]), b = abs(prev[i].v[k]), c = abs(cur[i].v[k]);
@@ -167,6 +188,195 @@ static void restore(void) { for (int i = 0; i < nkeep; i++) memcpy(GP(keep[i].a)
 
 /* The game only writes its high scores when it quits; do it after every change as well */
 void hook_scores(void) { gcall(F_SAVE_SCORES, 0, NULL); }
+
+/* ---------------------------------------------------------------- Physics in parts
+ * The physics function moves each ball by its velocity, finds everything it hits on the way and
+ * keeps the used part of the step in percent (+0x18). So it can also move the balls by a part of
+ * the step: between two steps it is called for each image, and the regular call does the rest.
+ * Whatever happens once per step (gravity, magnets, countdowns, all game logic) stays in the
+ * regular call, therefore speed and trajectories are those of the original.
+ *
+ * Flippers take one of three positions every 25 ms. Here these 25 ms start with the key instead of
+ * the next step. The variables of the game keep the position it has drawn. */
+static int part = 100, done;     /* percent: of the current call, already calculated of the next step */
+static int early;                /* call between two steps */
+static int rest[NBALL][4];       /* 1/100 units lost by rounding; last: on rails */
+static u32 magnet, moment;       /* moment: time in percent of a step */
+static struct { int state, from, want, ring, drawn, before, moved; u32 last; } flip[2];
+static u32 paused;
+
+static int nflippers(void);
+static u32 fvar(int i, u32 o) { return A_FLIPPERS + (u32)i * FLIPPER_SIZE + o; }
+
+static void parts_step(void)
+{
+    int on = g_parts && g_fps;
+    if (on && !parts)
+        for (int s = 0; s < 2; s++) {
+            memset(&flip[s], 0, sizeof flip[s]);
+            flip[s].state = flip[s].drawn = (int)M32(fvar(s, 12));
+            flip[s].last = moment - 1000;
+        }
+    parts = on;
+}
+static void parts_end(void) { parts = done = 0, part = 100; }
+
+static int flippers_enabled(void) { return !M32(0x46c75c) && !M32(0x46c78c) && M32(0x46c79c) != 0xffffffffu; }
+/* Position the physics see: from is different while the flipper strikes */
+static void put_flippers(void)
+{
+    for (int i = 0; i < 8; i++) {
+        int hidden = i == 7 && M32(A_TABLE) == 1 && M32(0x46c7ec);
+        M32(fvar(i, 8)) = hidden ? 0 : (u32)flip[i & 1].from;
+        M32(fvar(i, 12)) = hidden ? 0 : (u32)flip[i & 1].state;
+    }
+}
+/* Each position is a layer of its own that can cover balls. The physics mark the one they have
+ * used, but the game may only draw the one that is visible. */
+static void mark_drawn_flippers(void)
+{
+    for (int i = 0; i < nflippers(); i++) {
+        u32 l = A_LAYERS + M32(fvar(i, 4)) * LAYER_SIZE + 0x10, marks = 0;
+        for (u32 k = 0; k < 3; k++) marks |= M32(l + k * LAYER_SIZE), M32(l + k * LAYER_SIZE) = 0;
+        M32(l + M32(fvar(i, 12)) * LAYER_SIZE) = marks;
+    }
+}
+static void turn_flippers(void)
+{
+    for (int s = 0; s < 2; s++) {
+        u32 t = moment - flip[s].last;
+        flip[s].from = flip[s].state;
+        if (M32(A_FROZEN)) continue;
+        if (!flip[s].want) M32(fvar(s, 0x70)) = 0;
+        if (t < 100 || flip[s].moved || flip[s].state == (flip[s].want ? 2 : 0)) continue;
+        flip[s].moved = 1; /* the game can only draw the next position */
+        flip[s].last = t < 130 ? flip[s].last + 100 : moment;
+        flip[s].state += flip[s].want ? 1 : -1;
+        if (flip[s].want && flip[s].state == 2) {
+            gcall(F_SOUND, 3, (u32[]){3001, 0, 0});
+            flip[s].ring = 1;
+        }
+    }
+}
+
+/* The game's own flipper function only runs as if paused */
+void hook_flippers(void)
+{
+    if (!parts) return;
+    for (int s = 0; s < 2; s++) {
+        int state = (int)M32(fvar(s, 12));
+        if (state != flip[s].drawn) flip[s].state = state; /* set by the game */
+        flip[s].before = state;
+    }
+    paused = M32(A_PAUSED);
+    M32(A_PAUSED) = 1;
+}
+void hook_flippers_done(void)
+{
+    if (!parts) return;
+    M32(A_PAUSED) = paused;
+    for (int s = 0; s < 2; s++) {
+        flip[s].want = flippers_enabled() && M32(A_PRESSED + 4 * s);
+        u32 held = fvar(s, 0x70), f = M32(0x4617f4 + M32(A_TABLE) * 0x4c);
+        if (flip[s].want && flip[s].before == 2 && flip[s].state == 2 && (i32)M32(held) < 7) M32(held)++;
+        if (flip[s].ring && f) gcall(f, 1, (u32[]){(u32)s}); /* the table reacts to a raised flipper */
+        flip[s].ring = 0;
+    }
+}
+void hook_physics(void)
+{
+    part = 100 - done;
+    if (!parts) return;
+    moment += (u32)part;
+    turn_flippers();
+    for (int s = 0; s < 2; s++) {
+        int state = (int)M32(fvar(s, 12));
+        if (state != flip[s].before) flip[s].from = flip[s].before, flip[s].state = state; /* Auto Play */
+    }
+    put_flippers();
+}
+void hook_physics_done(void)
+{
+    part = 100, done = 0;
+    if (!parts) return;
+    for (int s = 0; s < 2; s++) flip[s].from = flip[s].before, flip[s].drawn = flip[s].state, flip[s].moved = 0;
+    put_flippers();
+    mark_drawn_flippers();
+}
+/* Between two steps: continue up to this percentage of the next one */
+static void physics_until(int percent)
+{
+    u32 was[8][2];
+    for (u32 s = 0; s < 2; s++) {
+        int down = user_key_down(M32(A_FLIPPER_KEYS + 4 * s));
+        flip[s].want = flippers_enabled() && (down != key_seen[s] ? down : M32(A_PRESSED + 4 * s) != 0);
+    }
+    if (percent > 98) percent = 98; /* the regular call needs something to do */
+    if (percent - done < 2) return;
+    busy = early = 1;
+    part = percent - done;
+    moment += (u32)part;
+    for (int i = 0; i < 8; i++) was[i][0] = M32(fvar(i, 8)), was[i][1] = M32(fvar(i, 12));
+    turn_flippers();
+    put_flippers();
+    for (u32 b = A_BALLS; b < A_BALLS + NBALL * BALL_SIZE; b += BALL_SIZE)
+        for (u32 o = 0x78; M32(b + 0x84) && o <= 0x80; o += 4) if (M32(b + o)) M32(b + o)++; /* counted down by the call */
+    magnet = 0xffffffffu;
+    gcall(F_PHYSICS, 0, NULL);
+    if (M32(A_MAGNET) == 0xffffffffu) M32(A_MAGNET) = magnet;
+    for (int i = 0; i < 8; i++) M32(fvar(i, 8)) = was[i][0], M32(fvar(i, 12)) = was[i][1];
+    mark_drawn_flippers();
+    done = percent;
+    part = 100;
+    busy = early = 0;
+}
+
+/* ---- Inside the physics function */
+static int share(int v, int *r, int keep_rest)
+{
+    int n = v * part + *r;
+    if (keep_rest) *r = n % 100;
+    return n / 100;
+}
+static int *rest_of(u32 ball) { return rest[(ball - A_BALLS) / BALL_SIZE % NBALL]; }
+void hook_move_begin(void)
+{
+    if (part == 100) { memset(rest, 0, sizeof rest); return; }
+    for (u32 b = A_BALLS; b < A_BALLS + NBALL * BALL_SIZE; b += BALL_SIZE) if (M32(b + 0x84)) M32(b + 0x18) = (u32)(100 - part);
+}
+/* A flipper hit gives the ball its whole time back */
+void hook_move_restart(void) { M32(M32(A_BALL) + 0x18) = (u32)(100 - part); }
+/* Way of a ball until the end of this part */
+void hook_move_length(void)
+{
+    u32 b = M32(A_BALL);
+    if (part == 100 || M32(b + 0x18) != (u32)(100 - part)) return;
+    for (u32 k = 0; k < 3; k++) M16(b + 0x2e + 2 * k) = (u16)share((i16)M16(b + 2 * k), &rest_of(b)[k], 0);
+}
+void hook_move_rest(void)
+{
+    u32 b = M32(A_BALL);
+    if (part == 100 || M32(b + 0x18) != (u32)(100 - part)) return;
+    for (u32 k = 0; k < 3; k++) M16(R.ebp - 8 + 2 * k) = (u16)share((i16)M16(b + 2 * k), &rest_of(b)[k], 1);
+}
+/* The game adds the time of a hit as a percentage of the way, edi is the time before */
+void hook_move_hit(void)
+{
+    u32 b = M32(A_BALL);
+    if (part < 100) M32(b + 0x18) = R.edi + ((M32(b + 0x18) - R.edi) * (u32)part + 50) / 100;
+}
+/* On rails a ball moves by a fixed distance per call */
+void hook_move_rail(void)
+{
+    if (part < 100) M32(R.ebp - 0x30) = (u32)share((i32)M32(R.ebp - 0x34), &rest_of(M32(A_BALL))[3], 1);
+}
+void hook_move_forces(void)
+{
+    if (!early) return;
+    M32(R.ebp - 0xc) = M32(R.ebp - 0x10) = 0; /* gravity */
+    magnet = M32(A_MAGNET);
+    M32(A_MAGNET) = 0xffffffffu;
+}
 
 /* ---- Sprites of the game as textures. Drawn once by the game on two different backgrounds:
  * whatever is the same on both belongs to the sprite. */
@@ -300,12 +510,13 @@ static void move_flippers(double now)
     static double last;
     double d = (now - last) / STEP_MS;
     last = now;
-    int allowed = !M32(0x46c75c) && !M32(0x46c78c) && M32(0x46c79c) != 0xffffffffu;
+    int allowed = flippers_enabled();
     for (int i = 0; i < nflippers(); i++) {
         int state = flipper_state(i, 0), old = flipper_state(i, 1), side = i & 1;
         int down = user_key_down(M32(A_FLIPPER_KEYS + 4 * side));
         double goal = state != 1 ? state : old == 0 ? 2 : old == 2 ? 0 : 1;
         if (allowed && down != key_seen[side]) goal = down ? 2 : 0;
+        if (parts) goal = M32(A_FROZEN) ? flip[side].state : flip[side].want ? 2 : 0;
         if (d < 0 || d > 4) angle[i] = goal;
         else if (angle[i] < goal) angle[i] = angle[i] + d > goal ? goal : angle[i] + d;
         else angle[i] = angle[i] - d < goal ? goal : angle[i] - d;
@@ -360,6 +571,30 @@ static void build_plain(void)
     memcpy(g_fb, fb, sizeof fb);
 }
 
+/* Rectangles the game keeps with the bitmaps of both pages: clipping, last sprite */
+static void page_rects(int put_back)
+{
+    static u8 was[4][16];
+    u32 b0 = M32(M32(A_PAGE) + 12), b1 = M32(M32(A_BACK) + 12), rect[4] = {M32(b0) + 0x30, b0 + 0x18, M32(b1) + 0x30, b1 + 0x18};
+    for (int i = 0; i < 4; i++)
+        if (put_back) memcpy(GP(rect[i]), was[i], 16);
+        else memcpy(was[i], GP(rect[i]), 16);
+}
+/* Once per step, before anything of the next one is calculated */
+static void prepare(void)
+{
+    if (!flush && plain_step == M32(A_STEP)) return;
+    cpu_t regs = R;
+    page_rects(0);
+    busy = 1;
+    if (flush) sprites_flush(), flush = 0;
+    build_plain();
+    plain_step = M32(A_STEP);
+    page_rects(1);
+    busy = 0;
+    R = regs;
+}
+
 static void add_flipper(int i, SDL_FRect area, int clip)
 {
     if (nitem < 256) item[nitem++] = (Item){FLIPPER, i, clip, NULL, 0, 0, 1, area};
@@ -391,19 +626,26 @@ static void project(int i, const double p[3], double *x, double *y, double *size
     *size = *size < 14 ? 14 : *size > 20 ? 20 : *size;
 }
 
-static void draw_between(double f)
+/* The game puts shadows on whole pixels. Their distance to the ball changes slowly, so smooth that. */
+static Point shadow_way[NBALL];
+static void follow(Point *w, double *x, double *y, double bx, double by, double passed)
+{
+    double dx = *x - bx, dy = *y - by, k = 1 - exp(-passed / 40);
+    if (!w->on || fabs(dx - w->x) > 3 || fabs(dy - w->y) > 3) *w = (Point){dx, dy, 1};
+    w->x += (dx - w->x) * k, w->y += (dy - w->y) * k;
+    *x = bx + w->x, *y = by + w->y;
+}
+
+static void draw_between(double f, double passed)
 {
     static u32 fb[SCR_W * SCR_H];
     static u8 entries[150 * ENTRY];
     struct { double x, y, size; int seen; SDL_FRect area; } ball[NBALL] = {0};
     u32 list = M32(A_LIST), old = M32(A_LIST_OLD), n = M16(A_COUNT_OLD), count = 0;
     cpu_t regs = R;
-    /* rectangles kept with the bitmaps of both pages: clipping, last sprite */
-    u32 b0 = M32(M32(A_PAGE) + 12), b1 = M32(M32(A_BACK) + 12), rect[4] = {M32(b0) + 0x30, b0 + 0x18, M32(b1) + 0x30, b1 + 0x18}, rect_was[4][4];
-    for (int i = 0; i < 4; i++) memcpy(rect_was[i], GP(rect[i]), 16);
+    page_rects(0);
     busy = 1;
-    if (flush) sprites_flush(), flush = 0, plain_step = ~0u;
-    if (plain_step != M32(A_STEP)) { build_plain(); plain_step = M32(A_STEP); }
+    if (parts) read_balls();
 
     /* the game lists the balls and what covers them */
     save(A_LIST, 0x14);
@@ -411,7 +653,10 @@ static void draw_between(double f)
     save(0x4686a0, A_BALLS + NBALL * BALL_SIZE - 0x4686a0);
     save(A_LAYERS, layers() * LAYER_SIZE);
     save(A_VIEW, 0x80);
-    for (u32 i = 0; i < layers(); i++) M32(A_LAYERS + i * LAYER_SIZE + 0x10) = layer_flags[i];
+    for (u32 i = 0; i < layers(); i++) {
+        u32 l = A_LAYERS + i * LAYER_SIZE + 0x10;
+        M32(l) = layer_flags[i] | (parts ? M32(l) : 0);
+    }
     double pos[NBALL][3];
     for (int i = 0; i < NBALL; i++)
         for (int k = 0, m = moves(i); k < 3; k++) {
@@ -436,6 +681,7 @@ static void draw_between(double f)
         if (E32(e, 0x20) & 0x80) {
             if (moves(b) && shadow0[b].on && shadow1[b].on && hypot(shadow1[b].x - shadow0[b].x, shadow1[b].y - shadow0[b].y) < 80)
                 x = lerp(shadow0[b].x, shadow1[b].x, f), y = lerp(shadow0[b].y, shadow1[b].y, f);
+            if (parts) follow(&shadow_way[b], &x, &y, ball[b].x, ball[b].y, passed);
             add_sprite(SHADOW, sprite(E32(e, 0x14), E32(e, 0x1c), 1), x, y, 1, (SDL_FRect){0}, 0);
         } else {
             w = h = ball[b].size;
@@ -487,7 +733,7 @@ static void draw_between(double f)
     video_present(1);
     scene = 0;
     memcpy(g_fb, fb, sizeof fb);
-    for (int i = 0; i < 4; i++) memcpy(GP(rect[i]), rect_was[i], 16);
+    page_rects(1);
     R = regs;
     busy = 0;
 }
@@ -590,8 +836,13 @@ int enh_idle(void)
         if (next_frame < now || next_frame > now + 1000) next_frame = now + 1000. / g_fps;
     }
     double f = 1 - left / STEP_MS;
+    if (f < 0) f = 0;
+    prepare();
+    if (parts) physics_until((int)(f * 100));
     move_flippers(now);
-    draw_between(f < 0 ? 0 : f);
+    static double last_draw;
+    draw_between(f, now - last_draw);
+    last_draw = now;
     last_frame = SDL_GetTicks();
     g_frames++;
     return 1;
@@ -604,6 +855,17 @@ int enh_wide(void)
     return g_wide && in_loop && !overlay_open() && M32(A_PAGE) && user_covers(M32(M32(A_PAGE) + 8));
 }
 
+/* Text has a soft shadow, which is darkened stone: grey and not brighter than the empty panel */
+static int stone(u32 c, u32 empty)
+{
+    int v[2][3], hi = 0, lo = 255;
+    for (int k = 0; k < 3; k++) {
+        v[0][k] = c >> 8 * k & 255, v[1][k] = empty >> 8 * k & 255;
+        if (v[0][k] > hi) hi = v[0][k];
+        if (v[0][k] < lo) lo = v[0][k];
+    }
+    return hi - lo < 40 && v[0][0] + v[0][1] + v[0][2] <= v[1][0] + v[1][1] + v[1][2] + 60;
+}
 /* Contents of the status panel as ARGB, SCR_W x PANEL_H */
 void enh_panel(u32 *out)
 {
@@ -619,6 +881,11 @@ void enh_panel(u32 *out)
             count += solid[y][x] = x >= 4 && x < SCR_W - 4 && y < PANEL_H - 3 && g_fb[i] != pal[M8(bits + i)];
         }
     if (count > SCR_W * PANEL_H / 2) return; /* panel is just being replaced */
+    for (int y = 0; y < PANEL_H; y++)
+        for (int x = 0; x < SCR_W; x++) {
+            u32 i = (u32)(y + PANEL_Y) * SCR_W + x;
+            if (solid[y][x] && stone(g_fb[i], pal[M8(bits + i)])) solid[y][x] = 0; /* the outline below replaces it */
+        }
     for (int y = 0; y < PANEL_H; y++)
         for (int x = 0; x < SCR_W; x++) {
             if (solid[y][x]) { out[y * SCR_W + x] = 0xff000000 | g_fb[(y + PANEL_Y) * SCR_W + x]; continue; }

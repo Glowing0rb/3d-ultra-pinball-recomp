@@ -37,6 +37,10 @@ COND = {
 # and high score table; see runtime/enhance.c)
 HOOKS = {
     0x4025bf: 'hook_step',
+    0x402622: 'hook_flippers',
+    0x402627: 'hook_flippers_done',
+    0x40262c: 'hook_physics',
+    0x402631: 'hook_physics_done',
     0x40264a: 'hook_balls',
     0x40264f: 'hook_balls_done',
     0x402687: 'hook_wait',
@@ -45,6 +49,14 @@ HOOKS = {
     0x403928: 'hook_scores',    # new entry
     0x403abd: 'hook_scores',
     0x406b28: 'hook_scores',    # table cleared
+    0x414730: 'hook_move_begin',    # physics of the balls
+    0x4149a0: 'hook_move_length',
+    0x4152d7: 'hook_move_hit',
+    0x418d99: 'hook_move_restart',
+    0x418e55: 'hook_move_restart',
+    0x41a045: 'hook_move_rail',
+    0x404c71: 'hook_move_forces',
+    0x404d15: 'hook_move_rest',
 }
 
 
@@ -869,7 +881,7 @@ def gen(img, funcs, f, flagret, flagin, unsup):
             if prev_end is None:
                 s += 'return;'
         if a in HOOKS:
-            s = HOOKS[a] + '();' + s
+            s = 'SAVE();' + HOOKS[a] + '();' + s
         o.append(lab + s)
     if prev_end is not None:
         o.append(goto(prev_end))

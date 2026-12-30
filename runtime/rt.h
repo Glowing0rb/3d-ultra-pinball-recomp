@@ -85,7 +85,7 @@ int vk_config(const char *key, int def);
 #define TABLE_H 414              /* lines of the table without the edge of the status panel */
 #define PANEL_Y 416
 #define PANEL_H (SCR_H - PANEL_Y)
-extern int g_fps, g_vsync, g_wide;
+extern int g_fps, g_vsync, g_wide, g_parts;
 extern u32 g_frames;
 void enh_init(void);
 int enh_idle(void);
