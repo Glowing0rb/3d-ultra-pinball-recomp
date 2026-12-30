@@ -23,7 +23,7 @@ static int ncls;
 static u32 next_h = 0x104;
 static u32 capture, focus, active, mainw;
 static u8 owner[SCR_W * SCR_H]; /* index+1 of the visible window per pixel */
-static u8 keys[256];
+static u8 keys[256], tapped[256];
 static int mx = 320, my = 240;
 static int app_active = 1, iconic;
 static u32 cur_cursor = 1;
@@ -43,6 +43,14 @@ static Win *W(u32 h)
     return NULL;
 }
 u32 main_hwnd(void) { return mainw; }
+int user_covers(u32 h)
+{
+    Win *w = W(h);
+    if (!w) return 0;
+    for (int y = 0; y < SCR_H; y += 16)
+        for (int x = 0; x < SCR_W; x += 16) if (owner[y * SCR_W + x] != w - win + 1) return 0;
+    return 1;
+}
 
 static void origin(Win *w, int *x, int *y)
 {
@@ -275,6 +283,7 @@ HLE(PeekMessageA)
     Msg m;
     sys_pump();
     if (get_msg(&m, ARG(4) & 1)) { put_msg(ARG(0), &m); RET(5, 1); }
+    if (enh_idle()) RET(5, 0);
     video_present(0);
     SDL_Delay(1); /* idle instead of 100 % CPU */
     RET(5, 0);
@@ -707,11 +716,14 @@ void user_key(int vk, int down)
     if (vk <= 0 || vk > 255) return;
     int was = keys[vk];
     keys[vk] = down != 0;
+    if (down && enh_stepping()) tapped[vk] = 1;
     if (W(focus)) post_msg(focus, down ? 0x100 : 0x101, vk, down ? 1 | (was ? 1u << 30 : 0) : 0xC0000001u);
 }
 void user_char(int c) { if (W(focus)) post_msg(focus, 0x102, c, 1); }
 void user_command(u32 id) { if (mainw) post_msg(mainw, 0x111, id, 0); }
-HLE(GetAsyncKeyState) { u32 k = ARG(0) & 255; RET(1, keys[k] ? 0xffff8000u : 0); }
+int user_key_down(u32 vk) { return keys[vk & 255] || tapped[vk & 255]; }
+void user_keys_taken(void) { memset(tapped, 0, sizeof tapped); }
+HLE(GetAsyncKeyState) { u32 k = ARG(0) & 255; RET(1, user_key_down(k) ? 0xffff8000u : 0); }
 HLE(GetKeyState) { u32 k = ARG(0) & 255; RET(1, keys[k] ? 0xffff8000u : 0); }
 HLE(GetCursorPos) { M32(ARG(0)) = mx, M32(ARG(0) + 4) = my; RET(1, 1); }
 HLE(SetCursorPos)
@@ -740,6 +752,7 @@ HLE(LoadIconA) { RET(2, 0x21); }
 static void release_keys(void)
 {
     for (int i = 3; i < 256; i++) if (keys[i]) user_key(i, 0);
+    user_keys_taken();
 }
 
 /* Physical key position -> virtual key code (US layout) */

@@ -42,14 +42,17 @@ void video_present(int force);
 void video_map_mouse(int x, int y, int *lx, int *ly);
 void video_warp(int lx, int ly);
 void video_save_bmp(const char *path);
+void video_settings(void); /* apply changed VSync / widescreen settings */
 void overlay_draw(u32 *px);
 void overlay_toggle(void);
 void overlay_text(u32 *px, int pw, int ph, int x, int y, const char *s, u32 c);
 void overlay_help(void);
+int overlay_open(void);
 void overlay_nav(int dx, int dy, int ok, int back);
 int overlay_pick_file(const char *title, const char *ext, int save, char *out, int n);
 
 void sys_pump(void);  /* SDL events, timers, script test */
+void sys_events(void);
 void sys_yield(void); /* timers + display during long computations */
 u32 ticks(void);
 void ticks_skip(u32 ms); /* exclude pauses (menu) from game time */
@@ -77,6 +80,25 @@ void pad_init(void);
 void pad_event(const SDL_Event *e);
 void pad_update(void);
 int vk_config(const char *key, int def);
+
+/* ---- Optional improvements (enhance.c) */
+#define TABLE_H 414              /* lines of the table without the edge of the status panel */
+#define PANEL_Y 416
+#define PANEL_H (SCR_H - PANEL_Y)
+extern int g_fps, g_vsync, g_wide;
+extern u32 g_frames;
+void enh_init(void);
+int enh_idle(void);
+int enh_busy(void);
+int enh_presents(void);
+int enh_wide(void);
+void enh_panel(u32 *argb);
+void enh_render(SDL_Renderer *ren, SDL_Rect table);
+int enh_stepping(void);          /* the main loop of a table is running */
+int user_key_down(u32 vk);       /* also true if it was only tapped since the last step */
+void user_keys_taken(void);
+int user_covers(u32 hwnd);       /* the window (and no other) fills the screen */
+const u32 *gdi_colors(u32 bits); /* colour table of the bitmap with this pixel data */
 
 /* ---- Audio / video */
 void audio_init(void);

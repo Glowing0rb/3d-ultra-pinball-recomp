@@ -56,6 +56,11 @@ u32 gdi_brush_color(u32 h)
     if (h >= 0x51 && h <= 0x56) { static const u32 s[6] = {0xffffff,0xc0c0c0,0x808080,0x404040,0,0}; return s[h - 0x51]; }
     return 0;
 }
+const u32 *gdi_colors(u32 bits)
+{
+    for (int i = 8; i < 256; i++) if (obj[i].type == O_BMP && obj[i].bits == bits) return obj[i].tab;
+    return NULL;
+}
 static u32 bgr(u32 c) { return (c & 0xff) << 16 | (c & 0xff00) | (c >> 16 & 0xff); }
 
 HLE(GetStockObject) { RET(1, ARG(0) == 15 ? defpal() : 0x51 + ARG(0)); }

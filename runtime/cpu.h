@@ -88,6 +88,14 @@ void rt_div0(u32 addr);
 void rt_bad(u32 addr);
 void rt_call(u32 addr);
 
+/* Called by the recompiled main loop, see HOOKS in recomp.py */
+void hook_step(void);
+void hook_balls(void);
+void hook_balls_done(void);
+void hook_wait(void);
+void hook_wait_done(void);
+void hook_loop_end(void);
+
 typedef struct { u32 addr; void (*fn)(void); } rt_func;
 typedef struct { u32 iat; const char *name; void (*fn)(void); } rt_import;
 extern const rt_func rt_funcs[];

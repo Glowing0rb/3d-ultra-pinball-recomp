@@ -75,12 +75,27 @@ the keys in the game or turn off the shortcuts in the system settings.
 
 Keys can be changed in the game under *Preferences → Controls*; the gamepad follows.
 
+## Display options
+
+All of these are off by default. Change them with *F10 → Display options* or in `PORT.INI`.
+
+- **Frame rate** (`FrameRate`): `0` = original (40 fps), `-1` = unlimited, any other number from
+  40 = cap in fps. The game still calculates 40 steps per second, so physics and speed stay the
+  same; the balls are drawn at positions in between, in full screen resolution. In return they
+  appear up to 25 ms later. Flippers get blended images between their three original positions
+  and start to move on the screen as soon as the key is pressed; the ball still meets them at the
+  next step. Other animations keep their original images.
+- **VSync** (`VSync=0/1`): only together with a higher frame rate.
+- **Widescreen table** (`Widescreen=0/1`): removes the status panel and shows scores, balls and
+  messages on the table instead. The table then has a ratio of about 1.55:1, so 16:10 screens are
+  almost filled and 16:9 screens keep narrow borders. Menus and videos stay 4:3.
+
 ## Options
 
 `--window`, `--fullscreen`, or a data folder as an argument. Saved games, high scores,
 settings and `log.txt` are stored in `%APPDATA%\CreepNight` on Windows,
 `~/.local/share/CreepNight` on Linux and `~/Library/Application Support/CreepNight` on macOS. `PORT.INI` in that folder has a `[Port]` section with
-`Fullscreen=0/1` and `Smooth=0/1`. The game writes high scores only when you quit it normally.
+`Fullscreen=0/1`, `Smooth=0/1` and the display options above. The game writes high scores only when you quit it normally.
 
 ## How it works
 

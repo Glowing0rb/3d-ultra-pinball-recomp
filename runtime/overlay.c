@@ -12,7 +12,7 @@
 #define MAXI 128
 typedef struct { char t[96]; int kind; /* 0 text, 1 selectable, 2 greyed */ int val, check; } Row;
 static Row row[MAXI];
-static int nrow, sel, top_, open_, result;
+static int nrow, sel, top_, open_, result, first_sel, dir;
 static char title_[96];
 
 void overlay_text(u32 *px, int pw, int ph, int x, int y, const char *s, u32 c)
@@ -32,6 +32,8 @@ void overlay_text(u32 *px, int pw, int ph, int x, int y, const char *s, u32 c)
 }
 #define text(px, x, y, s, c) overlay_text(px, SCR_W, SCR_H, x, y, s, c)
 #define VIS 20
+#define OPTION 20000 /* values from here on also react to left/right */
+int overlay_open(void) { return open_; }
 void overlay_draw(u32 *px)
 {
     if (!open_) return;
@@ -63,8 +65,9 @@ static void step(int d)
 }
 void overlay_nav(int dx, int dy, int ok, int back)
 {
-    (void)dx;
     if (!open_) return;
+    dir = dx < 0 ? -1 : 1;
+    if (dx && row[sel].kind == 1 && row[sel].val >= OPTION) { result = row[sel].val; open_ = 0; return; }
     if (dy) step(dy);
     if (ok && row[sel].kind == 1) { result = row[sel].val; open_ = 0; }
     if (back) { result = -1; open_ = 0; }
@@ -79,6 +82,8 @@ static void ev(const SDL_Event *e)
         switch (e->key.keysym.sym) {
         case SDLK_UP: overlay_nav(0, -1, 0, 0); break;
         case SDLK_DOWN: overlay_nav(0, 1, 0, 0); break;
+        case SDLK_LEFT: overlay_nav(-1, 0, 0, 0); break;
+        case SDLK_RIGHT: overlay_nav(1, 0, 0, 0); break;
         case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_SPACE: overlay_nav(0, 0, 1, 0); break;
         case SDLK_ESCAPE: case SDLK_F10: overlay_nav(0, 0, 0, 1); break;
         case SDLK_F11: video_toggle_fullscreen(); break;
@@ -88,6 +93,8 @@ static void ev(const SDL_Event *e)
         switch (e->cbutton.button) {
         case SDL_CONTROLLER_BUTTON_DPAD_UP: overlay_nav(0, -1, 0, 0); break;
         case SDL_CONTROLLER_BUTTON_DPAD_DOWN: overlay_nav(0, 1, 0, 0); break;
+        case SDL_CONTROLLER_BUTTON_DPAD_LEFT: overlay_nav(-1, 0, 0, 0); break;
+        case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: overlay_nav(1, 0, 0, 0); break;
         case SDL_CONTROLLER_BUTTON_A: overlay_nav(0, 0, 1, 0); break;
         case SDL_CONTROLLER_BUTTON_B: case SDL_CONTROLLER_BUTTON_START: overlay_nav(0, 0, 0, 1); break;
         }
@@ -114,6 +121,8 @@ static int modal(const char *title)
     sel = -1, top_ = 0, result = -1;
     for (int i = 0; i < nrow && sel < 0; i++) if (row[i].kind == 1) sel = i;
     if (sel < 0) sel = 0;
+    if (first_sel > sel && first_sel < nrow) sel = first_sel;
+    first_sel = 0;
     open_ = 1, g_dirty = 1;
     SDL_ShowCursor(SDL_ENABLE);
     audio_pause(1);
@@ -151,6 +160,49 @@ void overlay_help(void)
     modal("Controls");
 }
 
+static void save_int(const char *key, int v)
+{
+    char b[16];
+    snprintf(b, sizeof b, "%d", v);
+    ini_set("PORT.INI", "Port", key, b);
+}
+static void overlay_display(void)
+{
+    static const int caps[] = {0, 60, 75, 90, 120, 144, 165, 240, -1};
+    enum { N = sizeof caps / sizeof *caps };
+    char b[96];
+    int r;
+    for (;;) {
+        nrow = 0;
+        if (g_fps > 0) snprintf(b, sizeof b, "Frame rate             < up to %d fps >", g_fps);
+        else snprintf(b, sizeof b, "Frame rate             < %s >", g_fps ? "unlimited" : "original (40 fps)");
+        add(1, OPTION, 0, b);
+        snprintf(b, sizeof b, "VSync                  < %s >", g_vsync ? "on" : "off");
+        add(g_fps ? 1 : 2, OPTION + 1, 0, b);
+        snprintf(b, sizeof b, "Widescreen table       < %s >", g_wide ? "on" : "off");
+        add(1, OPTION + 2, 0, b);
+        add(0, 0, 0, "");
+        add(2, 0, 0, "Higher frame rates smooth the movement of the balls.");
+        add(2, 0, 0, "The speed of the game stays the same.");
+        add(2, 0, 0, "Widescreen shows scores and messages on the table.");
+        add(0, 0, 0, "");
+        add(1, 1, 0, "Back");
+        r = modal("Display options");
+        if (r < OPTION) return;
+        first_sel = r - OPTION;
+        if (r == OPTION) {
+            int i = 0; /* a cap of your own in PORT.INI continues with its neighbours */
+            if (g_fps < 0) i = N - 1;
+            else while (i < N - 2 && caps[i] < g_fps) i++;
+            i = dir < 0 || caps[i] == g_fps || (i == N - 2 && caps[i] < g_fps) ? (i + dir + N) % N : i;
+            g_fps = caps[i];
+            save_int("FrameRate", g_fps);
+        } else if (r == OPTION + 1) save_int("VSync", g_vsync = !g_vsync);
+        else save_int("Widescreen", g_wide = !g_wide);
+        video_settings();
+    }
+}
+
 void overlay_toggle(void)
 {
     if (open_) { overlay_nav(0, 0, 0, 1); return; }
@@ -165,10 +217,12 @@ void overlay_toggle(void)
     }
     add(0, 0, 0, "Port");
     add(1, 9001, 0, "Fullscreen / window");
+    add(1, 9003, 0, "Display options");
     add(1, 9002, 0, "Show controls");
     int r = modal("Creep Night - Menu");
     if (r == 9001) video_toggle_fullscreen();
     else if (r == 9002) overlay_help();
+    else if (r == 9003) overlay_display();
     else if (r > 0) user_command(r);
 }
 

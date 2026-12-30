@@ -202,6 +202,7 @@ int main(int argc, char **argv)
         ini_get("PORT.INI", "Port", "Fullscreen", "1", v, sizeof v);
         fs = atoi(v);
     }
+    enh_init();
     video_init(fs);
     audio_init();
     pad_init();

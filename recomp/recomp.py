@@ -33,6 +33,18 @@ COND = {
 }
 
 
+# Runtime functions called before the instruction at an address (version 1.0, main loop of a game;
+# see runtime/enhance.c)
+HOOKS = {
+    0x4025bf: 'hook_step',
+    0x40264a: 'hook_balls',
+    0x40264f: 'hook_balls_done',
+    0x402687: 'hook_wait',
+    0x402692: 'hook_wait_done',
+    0x40269b: 'hook_loop_end',
+}
+
+
 class Unsupported(Exception):
     pass
 
@@ -853,6 +865,8 @@ def gen(img, funcs, f, flagret, flagin, unsup):
             s = '{SAVE();rt_bad(0x%xu);LOAD();}' % a
             if prev_end is None:
                 s += 'return;'
+        if a in HOOKS:
+            s = HOOKS[a] + '();' + s
         o.append(lab + s)
     if prev_end is not None:
         o.append(goto(prev_end))

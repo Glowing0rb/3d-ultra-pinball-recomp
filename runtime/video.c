@@ -5,9 +5,11 @@ u32 g_fb[SCR_W * SCR_H];
 int g_dirty = 1;
 SDL_Window *g_win;
 static SDL_Renderer *ren;
-static SDL_Texture *tex, *big;
+static SDL_Texture *tex, *big, *panel;
 static int fs, bigk;
 static u32 last;
+static int wide;     /* the last image showed the table only */
+static int win_wide; /* the window was sized for the widescreen table */
 
 void video_init(int fullscreen)
 {
@@ -18,8 +20,10 @@ void video_init(int fullscreen)
     SDL_DisplayMode dm;
     int k = 1;
     if (!SDL_GetDesktopDisplayMode(0, &dm)) while ((k + 1) * SCR_W <= dm.w * 9 / 10 && (k + 1) * SCR_H <= dm.h * 9 / 10) k++;
-    g_win = SDL_CreateWindow("Creep Night", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, SCR_W * k, SCR_H * k,
+    g_win = SDL_CreateWindow("Creep Night", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+                             g_wide ? SCR_H * k * SCR_W / TABLE_H : SCR_W * k, SCR_H * k,
                              SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (fs ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
+    win_wide = g_wide;
     if (!g_win) rt_fatal("Window: %s", SDL_GetError());
     ren = SDL_CreateRenderer(g_win, -1, 0);
     if (!ren) ren = SDL_CreateRenderer(g_win, -1, SDL_RENDERER_SOFTWARE);
@@ -32,6 +36,9 @@ void video_init(int fullscreen)
         bigk = 3;
         big = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_TARGET, SCR_W * bigk, SCR_H * bigk);
     }
+    panel = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, SCR_W, PANEL_H);
+    SDL_SetTextureBlendMode(panel, SDL_BLENDMODE_BLEND);
+    SDL_RenderSetVSync(ren, g_fps && g_vsync);
     SDL_StopTextInput();
     SDL_RendererInfo ri;
     if (!SDL_GetRendererInfo(ren, &ri)) rt_log("Renderer: %s", ri.name);
@@ -43,11 +50,23 @@ void video_toggle_fullscreen(void)
     ini_set("PORT.INI", "Port", "Fullscreen", fs ? "1" : "0");
     g_dirty = 1;
 }
+void video_settings(void)
+{
+    int w, h;
+    SDL_RenderSetVSync(ren, g_fps && g_vsync);
+    if (win_wide != g_wide && !(SDL_GetWindowFlags(g_win) & (SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_MAXIMIZED))) {
+        SDL_GetWindowSize(g_win, &w, &h); /* no borders around the table */
+        SDL_SetWindowSize(g_win, h * SCR_W / (g_wide ? TABLE_H : SCR_H), h);
+    }
+    win_wide = g_wide;
+    g_dirty = 1;
+}
+static int lines(void) { return wide ? TABLE_H : SCR_H; }
 static SDL_Rect dest(int w, int h)
 {
     SDL_Rect r;
-    if (w * SCR_H > h * SCR_W) r.h = h, r.w = h * SCR_W / SCR_H;
-    else r.w = w, r.h = w * SCR_H / SCR_W;
+    if (w * lines() > h * SCR_W) r.h = h, r.w = h * SCR_W / lines();
+    else r.w = w, r.h = w * lines() / SCR_W;
     r.x = (w - r.w) / 2, r.y = (h - r.h) / 2;
     return r;
 }
@@ -59,7 +78,7 @@ void video_map_mouse(int x, int y, int *lx, int *ly)
     if (r.w < 1) r.w = 1;
     if (r.h < 1) r.h = 1;
     *lx = (x - r.x) * SCR_W / r.w;
-    *ly = (y - r.y) * SCR_H / r.h;
+    *ly = (y - r.y) * lines() / r.h;
 }
 void video_warp(int lx, int ly)
 {
@@ -67,7 +86,18 @@ void video_warp(int lx, int ly)
     if (!(SDL_GetWindowFlags(g_win) & SDL_WINDOW_INPUT_FOCUS)) return;
     SDL_GetWindowSize(g_win, &w, &h);
     SDL_Rect r = dest(w, h);
-    SDL_WarpMouseInWindow(g_win, r.x + lx * r.w / SCR_W + r.w / SCR_W / 2, r.y + ly * r.h / SCR_H + r.h / SCR_H / 2);
+    SDL_WarpMouseInWindow(g_win, r.x + lx * r.w / SCR_W + r.w / SCR_W / 2, r.y + ly * r.h / lines() + r.h / lines() / 2);
+}
+/* Script test: the window contents as they are shown */
+static char shot_path[300];
+static void save_window(void)
+{
+    int w, h;
+    SDL_GetRendererOutputSize(ren, &w, &h);
+    SDL_Surface *s = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_RGB888);
+    if (s && !SDL_RenderReadPixels(ren, NULL, SDL_PIXELFORMAT_RGB888, s->pixels, s->pitch)) SDL_SaveBMP(s, shot_path);
+    SDL_FreeSurface(s);
+    shot_path[0] = 0;
 }
 static u32 *compose(void)
 {
@@ -75,6 +105,25 @@ static u32 *compose(void)
     memcpy(px, g_fb, sizeof px);
     overlay_draw(px);
     return px;
+}
+/* The status panel at 3/4 size: scores in the corners, balls or a message in the middle */
+static void draw_panel(SDL_Rect r)
+{
+    static u32 px[SCR_W * PANEL_H];
+    enh_panel(px);
+    SDL_UpdateTexture(panel, NULL, px, SCR_W * 4);
+    int message = M32(0x475258) != 0, w = r.w * 3 / 4, h = PANEL_H * w / SCR_W, y = r.y + r.h - h;
+    if (message) {
+        SDL_Rect d = {r.x + (r.w - w) / 2, y, w, h};
+        SDL_RenderCopy(ren, panel, NULL, &d);
+        return;
+    }
+    int side = w * 3 / 8, mid = w / 4;
+    SDL_Rect sl = {0, 0, 240, PANEL_H}, sm = {240, 0, 160, PANEL_H}, sr = {400, 0, 240, PANEL_H};
+    SDL_Rect dl = {r.x, y, side, h}, dm = {r.x + (r.w - mid) / 2, y, mid, h}, dr = {r.x + r.w - side, y, side, h};
+    SDL_RenderCopy(ren, panel, &sl, &dl);
+    SDL_RenderCopy(ren, panel, &sm, &dm);
+    SDL_RenderCopy(ren, panel, &sr, &dr);
 }
 void video_present(int force)
 {
@@ -84,18 +133,24 @@ void video_present(int force)
     g_dirty = 0;
     SDL_UpdateTexture(tex, NULL, compose(), SCR_W * 4);
     int w, h;
+    wide = enh_wide();
     SDL_GetRendererOutputSize(ren, &w, &h);
     SDL_Rect r = dest(w, h);
     SDL_Texture *s = tex;
-    if (big && (r.w % SCR_W || r.h % SCR_H)) {
+    SDL_Rect src = {0, 0, SCR_W, lines()};
+    if (big && (r.w % SCR_W || r.h % lines())) {
         SDL_SetRenderTarget(ren, big);
         SDL_RenderCopy(ren, tex, NULL, NULL);
         SDL_SetRenderTarget(ren, NULL);
         s = big;
+        src.w *= bigk, src.h *= bigk;
     }
     SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
     SDL_RenderClear(ren);
-    SDL_RenderCopy(ren, s, NULL, &r);
+    SDL_RenderCopy(ren, s, &src, &r);
+    enh_render(ren, r);
+    if (wide) draw_panel(r);
+    if (shot_path[0]) save_window();
     SDL_RenderPresent(ren);
 }
 void video_save_bmp(const char *p)
@@ -107,7 +162,7 @@ void video_save_bmp(const char *p)
 
 /* ---------------------------------------------------------------- Script test
  * CN_SCRIPT=file, lines: <ms> key <vk> <0|1> | click <x> <y> | move <x> <y> |
- * down/up <x> <y> | cmd <id> | char <c> | shot <bmp> | menu | nav <dx> <dy> <ok> <back> | log <text> | cursor <text> | poke <hex address> <value> | quit */
+ * down/up <x> <y> | cmd <id> | char <c> | shot <bmp> | winshot <bmp> | size <w> <h> | menu | nav <dx> <dy> <ok> <back> | log <text> | cursor <text> | poke <hex address> <value> | quit */
 static FILE *scr;
 static int scr_init;
 static u32 scr_t;
@@ -140,8 +195,10 @@ void script_step(void)
         else if (!strcmp(c, "menu")) overlay_toggle();
         else if (!strcmp(c, "nav")) overlay_nav(x, y, u, v);
         else if (!strcmp(c, "shot")) video_save_bmp(a);
+        else if (!strcmp(c, "winshot")) { snprintf(shot_path, sizeof shot_path, "%s", a); g_dirty = 1; }
+        else if (!strcmp(c, "size")) { SDL_SetWindowSize(g_win, x, y); g_dirty = 1; }
         else if (!strcmp(c, "poke")) { unsigned ad = 0, v = 0; if (sscanf(a, "%x %u", &ad, &v) == 2 && ad < GUEST_SIZE - 4) M32(ad) = v; }
-        else if (!strcmp(c, "log")) rt_log("Script: %s", a);
+        else if (!strcmp(c, "log")) rt_log("Script: %s (time %u, step %u, frames %u)", a, ticks(), M32(0x45d2a4), g_frames);
         else if (!strcmp(c, "cursor")) rt_log("Cursor %s: %x", a, user_cursor());
         else if (!strcmp(c, "quit")) rt_exit(0);
     }
@@ -150,15 +207,16 @@ void script_step(void)
 void sys_yield(void)
 {
     static u32 lt;
+    if (enh_busy()) return;
     timers_run();
     u32 t = SDL_GetTicks();
     if (t - lt >= 15) {
         lt = t;
-        video_present(0);
+        if (!enh_presents()) video_present(0);
         SDL_PumpEvents();
     }
 }
-void sys_pump(void)
+void sys_events(void)
 {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
@@ -175,6 +233,10 @@ void sys_pump(void)
         pad_event(&e);
         user_sdl_event(&e);
     }
+}
+void sys_pump(void)
+{
+    sys_events();
     pad_update();
     script_step();
     timers_run();
