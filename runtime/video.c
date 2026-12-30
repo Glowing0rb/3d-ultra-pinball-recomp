@@ -103,6 +103,7 @@ static u32 *compose(void)
 {
     static u32 px[SCR_W * SCR_H];
     memcpy(px, g_fb, sizeof px);
+    nav_draw(px);
     overlay_draw(px);
     return px;
 }
@@ -171,7 +172,8 @@ void video_save_bmp(const char *p)
 
 /* ---------------------------------------------------------------- Script test
  * CN_SCRIPT=file, lines: <ms> key <vk> <0|1> | click <x> <y> | move <x> <y> |
- * down/up <x> <y> | cmd <id> | char <c> | shot <bmp> | winshot <bmp> | size <w> <h> | menu | nav <dx> <dy> <ok> <back> | log <text> | cursor <text> | poke <hex address> <value> | quit */
+ * down/up <x> <y> | cmd <id> | char <c> | shot <bmp> | winshot <bmp> | size <w> <h> | menu | nav <dx> <dy> <ok> <back> | log <text> | cursor <text> | poke <hex address> <value> | controls <text> |
+ * press <0|1> <key name> | pad <button> <0|1> | axis <axis> <value> | quit */
 static FILE *scr;
 static int scr_init;
 static u32 scr_t;
@@ -209,6 +211,23 @@ void script_step(void)
         else if (!strcmp(c, "poke")) { unsigned ad = 0, v = 0; if (sscanf(a, "%x %u", &ad, &v) == 2 && ad < GUEST_SIZE - 4) M32(ad) = v; }
         else if (!strcmp(c, "log")) rt_log("Script: %s (time %u, step %u, frames %u)", a, ticks(), M32(A_STEP), g_frames);
         else if (!strcmp(c, "cursor")) rt_log("Cursor %s: %x", a, user_cursor());
+        else if (!strcmp(c, "controls")) nav_dump(a);
+        else if (!strcmp(c, "press")) {
+            SDL_Event e = {.type = x ? SDL_KEYDOWN : SDL_KEYUP};
+            e.key.keysym.scancode = SDL_GetScancodeFromName(a + 2);
+            e.key.keysym.sym = SDL_GetKeyFromScancode(e.key.keysym.scancode);
+            SDL_PushEvent(&e);
+        }
+        else if (!strcmp(c, "pad")) {
+            SDL_Event e = {.type = y ? SDL_CONTROLLERBUTTONDOWN : SDL_CONTROLLERBUTTONUP};
+            e.cbutton.button = x;
+            SDL_PushEvent(&e);
+        }
+        else if (!strcmp(c, "axis")) {
+            SDL_Event e = {.type = SDL_CONTROLLERAXISMOTION};
+            e.caxis.axis = x, e.caxis.value = y;
+            SDL_PushEvent(&e);
+        }
         else if (!strcmp(c, "quit")) rt_exit(0);
     }
 }

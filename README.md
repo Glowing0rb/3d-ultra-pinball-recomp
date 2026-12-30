@@ -83,12 +83,23 @@ the keys in the game or turn off the shortcuts in the system settings.
 | Flippers | Ctrl / Shift | L1, L2 / R1, R2 |
 | Plunger (hold) | Down arrow | A, D-pad down |
 | Nudge left / center / right | Z / Space / `/` (US key positions) | X / Y / B |
-| Pointer, click | Mouse | left stick, A |
+| Menus: select | Arrow keys | D-pad, left stick, L1 / R1 |
+| Menus: OK / back | Enter or Space / Esc | A / B |
+| Pointer, click | Mouse | left stick (right stick in menus), A |
 | Menu | F10 | Start |
 | Fullscreen | F11, Alt+Enter | in the menu |
 
 Keys can be changed in the preferences of the game; the gamepad follows. The table shows the keys
 of Creep Night; 3-D Ultra Pinball lists its own under *F10*.
+
+No menu or minigame needs a mouse. A frame marks the selected button; it appears with the first
+arrow key or as soon as a gamepad is used, and disappears when the mouse is moved.
+
+- **High score name with a gamepad:** up/down changes the letter, right adds one, left or B deletes, A is OK.
+- **Shooting Gallery and Ghostaga:** Enter, Space, the plunger key or any of A, B, X, Y, L1, R1 shoots.
+- **Goblins on the ropes:** left/right selects a skull, Enter, Space or A confirms.
+- **Key assignment by keyboard:** the arrow keys can be assigned like any other key, so they select
+  buttons only after all keys have been set.
 
 ## Display options
 

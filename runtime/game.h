@@ -11,6 +11,7 @@
 #define PANEL_Y 442
 #define PANEL_H 38
 
+#define A_CONTROLS 0x480f0cu     /* list of everything that can be clicked */
 #define A_DEADLINE 0x481930u   /* time of the last step */
 #define A_BALLS 0x46ce7cu      /* velocity +0, position +6 (3 x i16) */
 #define NBALL 5
@@ -80,6 +81,7 @@
 #define PANEL_Y 416
 #define PANEL_H 64
 
+#define A_CONTROLS 0x4867dcu     /* list of everything that can be clicked */
 #define A_DEADLINE 0x4668fcu   /* time of the last step */
 #define A_BALLS 0x4686b8u      /* 7 balls of 0xbc bytes: velocity +0, position +6 (3 x i16) */
 #define NBALL 7

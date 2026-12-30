@@ -78,6 +78,29 @@ void window_blit32(u32 h, const u32 *px, int w, int hh);
 typedef struct { char text[64]; u32 id; int flags; int level; int popup; } menu_item;
 extern menu_item g_menu[96];
 extern int g_nmenu;
+int user_window_at(u32 h, int x, int y, int *ox, int *oy);
+int user_editing(int *y);
+void user_cursor_refresh(void);
+
+/* ---- Menus without a mouse (nav.c), gamepad (pad.c) */
+enum { PK_NONE, PK_LEFT, PK_RIGHT, PK_PLUNGER, PK_NUDGE_LEFT, PK_NUDGE, PK_NUDGE_RIGHT, PK_ESCAPE };
+int nav_menu(void);      /* a menu or minigame is on the screen (looks again) */
+int nav_in_menu(void);   /* the same as of the last look */
+int nav_shooter(void);
+int nav_editing(void);
+int nav_key(int vk, int down, int repeat);
+int nav_pad(int dx, int dy, int ok);
+int nav_back(void);      /* Cancel, if the dialog has it */
+void nav_pad_release(void);
+void nav_pointer(void);  /* the mouse is used */
+void nav_gamepad(void);  /* it is in use: show the selection as soon as a menu opens */
+void nav_update(void);
+void nav_draw(u32 *px);
+int nav_hides_cursor(void);
+void nav_dump(const char *name);
+int pad_game_key(int k); /* virtual key set in the game for PK_... */
+int pad_last(void);      /* the gamepad was used last, not the keyboard */
+void pad_unused(void);
 void pad_init(void);
 void pad_event(const SDL_Event *e);
 void pad_update(void);

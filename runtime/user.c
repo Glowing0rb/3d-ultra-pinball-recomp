@@ -393,7 +393,7 @@ HLE(CreateWindowExA)
     int c = -1;
     if (!SDL_strcasecmp(cn, "Edit")) {
         Win *w = new_win(-1, ARG(3), ARG(0), (i32)ARG(4), (i32)ARG(5), (i32)ARG(6), (i32)ARG(7), ARG(8));
-        w->edit = 1, w->limit = 100, w->id = ARG(9), w->vis = 1;
+        w->edit = 1, w->limit = 100, w->id = ARG(9), w->vis = (ARG(3) & 0x10000000) != 0;
         if (ARG(2)) snprintf(w->title, sizeof w->title, "%s", GSTR(ARG(2)));
         relayout();
         RET(12, w->h);
@@ -512,7 +512,7 @@ static void set_focus(u32 h)
     u32 o = focus;
     if (o == h || !W(h)) return;
     focus = h;
-    if (W(h)->edit) SDL_StartTextInput(); /* opens the on-screen keyboard on the Steam Deck */
+    if (W(h)->edit && W(h)->vis) SDL_StartTextInput(); /* opens the on-screen keyboard on the Steam Deck */
     else SDL_StopTextInput();
     if (W(o)) send_msg(o, 8, h, 0);
     if (W(h)) send_msg(h, 7, o, 0);
@@ -720,6 +720,25 @@ void window_blit32(u32 h, const u32 *px, int sw, int sh)
         }
 }
 
+/* Screen position of a window. Returns whether a click at this point (relative to it) reaches it */
+int user_window_at(u32 h, int x, int y, int *ox, int *oy)
+{
+    Win *w = W(h);
+    if (!w || !shown(w)) return 0;
+    origin(w, ox, oy);
+    return hit(x + *ox, y + *oy) == h;
+}
+
+/* Is there a text field to type in? Also returns its place on the screen */
+int user_editing(int *y)
+{
+    Win *w = W(focus);
+    int x, t;
+    if (!w || !w->edit || !shown(w)) return 0;
+    origin(w, &x, y ? y : &t);
+    return 1;
+}
+
 /* ---------------------------------------------------------------- Input */
 void user_cursor_pos(int *x, int *y) { *x = mx, *y = my; }
 void user_mouse(int msg, int x, int y)
@@ -755,7 +774,8 @@ HLE(GetCursorPos) { M32(ARG(0)) = mx, M32(ARG(0) + 4) = my; RET(1, 1); }
 HLE(SetCursorPos)
 {
     mx = (i32)ARG(0), my = (i32)ARG(1);
-    video_warp(mx, my);
+    if (!nav_hides_cursor()) video_warp(mx, my);
+    user_mouse(0x200, mx, my);
     RET(2, 1);
 }
 static SDL_Cursor *cur_arrow, *cur_wait;
@@ -770,8 +790,9 @@ static void set_cursor(u32 c)
         cur_wait = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_WAIT);
     }
     if (cur_cursor) SDL_SetCursor(cur_cursor == 0x12 ? cur_wait : cur_arrow);
-    SDL_ShowCursor(cur_cursor ? SDL_ENABLE : SDL_DISABLE);
+    user_cursor_refresh();
 }
+void user_cursor_refresh(void) { SDL_ShowCursor(cur_cursor && !nav_hides_cursor() ? SDL_ENABLE : SDL_DISABLE); }
 HLE(SetCursor) { u32 o = cur_cursor; set_cursor(ARG(0)); RET(1, o); }
 HLE(LoadIconA) { RET(2, 0x21); }
 
@@ -834,6 +855,8 @@ static int vk_of(SDL_Scancode s)
 
 void user_sdl_event(const SDL_Event *e)
 {
+    static int no_text; /* the key was used for the selection in a menu */
+    static int way;
     int x, y;
     switch (e->type) {
     case SDL_QUIT: {
@@ -851,7 +874,11 @@ void user_sdl_event(const SDL_Event *e)
         break;
     case SDL_KEYDOWN:
         if (e->key.repeat && vk_of(e->key.keysym.scancode) == 0) break;
-        user_key(vk_of(e->key.keysym.scancode), 1);
+        pad_unused();
+        x = vk_of(e->key.keysym.scancode), y = nav_key(x, 1, e->key.repeat);
+        user_key(y, 1);
+        if (x != y) { no_text = 1; break; }
+        no_text = 0;
         if (focus) {
             SDL_Keycode k = e->key.keysym.sym;
             if (k == SDLK_RETURN || k == SDLK_KP_ENTER) post_msg(focus, 0x102, 13, 1);
@@ -861,8 +888,9 @@ void user_sdl_event(const SDL_Event *e)
             else if (!SDL_IsTextInputActive() && k >= 32 && k < 127) post_msg(focus, 0x102, (e->key.keysym.mod & KMOD_SHIFT) ? SDL_toupper(k) : k, 1);
         }
         break;
-    case SDL_KEYUP: user_key(vk_of(e->key.keysym.scancode), 0); break;
+    case SDL_KEYUP: user_key(nav_key(vk_of(e->key.keysym.scancode), 0, 0), 0); break;
     case SDL_TEXTINPUT:
+        if (no_text) break;
         for (const u8 *p = (const u8 *)e->text.text; *p && focus; p++) {
             u32 c = *p;
             if (c >= 0xC2 && c <= 0xC3 && p[1]) c = (c & 3) << 6 | (*++p & 0x3f); /* Latin-1 */
@@ -871,12 +899,18 @@ void user_sdl_event(const SDL_Event *e)
         }
         break;
     case SDL_MOUSEMOTION:
+        if (nav_hides_cursor()) { /* a bump against the table is not enough */
+            if ((way += abs(e->motion.xrel) + abs(e->motion.yrel)) < 12) break;
+        }
+        way = 0;
+        nav_pointer();
         video_map_mouse(e->motion.x, e->motion.y, &x, &y);
         user_mouse(0x200, x, y);
         break;
     case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: {
         int up = e->type == SDL_MOUSEBUTTONUP, b = e->button.button;
         if (b != SDL_BUTTON_LEFT && b != SDL_BUTTON_RIGHT) break;
+        nav_pointer();
         video_map_mouse(e->button.x, e->button.y, &x, &y);
         int m = b == SDL_BUTTON_LEFT ? 0x201 : 0x204;
         user_mouse(up ? m + 1 : e->button.clicks == 2 ? m + 2 : m, x, y);

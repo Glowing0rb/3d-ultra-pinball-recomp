@@ -151,14 +151,16 @@ void overlay_help(void)
 #else
     add(2, 0, 0, "Nudge left/center/right     Z / Space / slash");
 #endif
-    add(2, 0, 0, "Menu                        F10");
+    add(2, 0, 0, "Menus                       Arrows, Enter, Esc");
+    add(2, 0, 0, "Port menu                   F10");
     add(2, 0, 0, "Fullscreen                  F11 or Alt+Enter");
     add(0, 0, 0, "Gamepad / Steam Deck");
     add(2, 0, 0, "Flippers                    L1/L2 and R1/R2");
     add(2, 0, 0, "Plunger                     A or D-pad down");
     add(2, 0, 0, "Nudge                       X / Y / B");
-    add(2, 0, 0, "Pointer, click              Left stick, A");
-    add(2, 0, 0, "Menu / Escape               Start / Select");
+    add(2, 0, 0, "Menus                       D-pad or left stick, A, B");
+    add(2, 0, 0, "Pointer, click              Stick (menus: right stick), A");
+    add(2, 0, 0, "Port menu / Escape          Start / Select");
     add(0, 0, 0, "");
     add(1, 0, 0, "OK");
     modal("Controls");
