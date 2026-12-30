@@ -1,4 +1,4 @@
-/* Menus and minigames without a mouse. Both games keep a list of everything that can be clicked
+/* Menus and minigames without a mouse. All games keep a list of everything that can be clicked
  * (the same library, only at other addresses). */
 #include "rt.h"
 #include "game.h"
@@ -30,6 +30,20 @@ static const u16 forget[] = {0x36b1, 0x3aa8, 0x2ee9, 0}; /* not selected again n
 #define SHOOTER 0
 #define MEMORY 0
 #define PICKER (has(0x2af9) && has(0x2afb))             /* choice of an award with the flipper keys */
+#elif defined LOST_CONTINENT
+#define KEYS_WANTED (has(0xb3b1) && M32(0x44e0a4) < 6)
+static const u16 firsts[] = {0x2711, 0x2b01, 0};
+static const u16 backs[] = {0x2ee5, 0x59df, 0x734a, 0xb3b2, 0x2b02, 0x4652, 0x4a3a, 0x4269, 0x80ec, 0x84d4, 0x88bc, 0};
+static const u16 forget[] = {0x2ee4, 0x426a, 0x59de, 0x7349, 0xb3b1, 0x2b01, 0};
+static int is_switch(u32 id) /* not buttons for the game: volume, skill, detail, keys */
+{
+    return (id >= 0x2ee1 && id <= 0x2ef4 && id != 0x2eeb && id != 0x2ef0) || (id >= 0x59d9 && id <= 0x59dd) ||
+           (id >= 0x733d && id <= 0x7348) || (id >= 0xb3b3 && id <= 0xb3bd) || id == 0xb3c5;
+}
+#define IS_SWITCH(id) is_switch(id)
+#define SHOOTER 0
+#define MEMORY 0
+#define PICKER 0
 #else
 #define KEYS_WANTED (has(0xb3b1) && M32(0x475738) < 6)
 static const u16 firsts[] = {0x3a9b, 0x2b01, 0};
@@ -98,7 +112,7 @@ static void refresh(void)
         sel = low;
         for (int i = 0; firsts[i]; i++) if (item(firsts[i])) sel = firsts[i];
     }
-#ifndef ULTRA_PINBALL
+#ifdef A_MEMORY_SEL
     if (MEMORY) sel = (i32)M32(A_MEMORY_TURN) == -1 ? 0x9c41 + (M32(A_MEMORY_SEL) & 3) : 0;
 #endif
     if (sel != old || ctx != oldctx) g_dirty = 1;

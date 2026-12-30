@@ -186,8 +186,12 @@ static struct { int state, from, want, ring, drawn, before, moved; u32 last; } f
 static int flippers_enabled(void) { return !M32(0x46f19c) && !M32(0x46f1ec) && !M32(A_PAUSED); }
 static int hidden_flipper(int i) { (void)i; return 0; }
 #else
-static int flippers_enabled(void) { return !M32(0x46c75c) && !M32(0x46c78c) && M32(0x46c79c) != 0xffffffffu; }
-static int hidden_flipper(int i) { return i == 7 && M32(A_TABLE) == 1 && M32(0x46c7ec); } /* until it is earned */
+static int flippers_enabled(void)
+{
+    static const u32 a[3] = {A_NO_FLIPPERS};
+    return !M32(a[0]) && !M32(a[1]) && M32(a[2]) != 0xffffffffu;
+}
+static int hidden_flipper(int i) { return i == 7 && M32(A_TABLE) == 1 && M32(A_HIDDEN_FLIPPER); } /* until it is earned */
 #endif
 
 static int nflippers(void);
@@ -225,13 +229,17 @@ static void mark_drawn_flippers(void)
         M32(l + M32(fvar(i, 12)) * LAYER_SIZE) = marks;
     }
 }
-static void flipper_sound(void)
+static void flipper_sound(int side, int up)
 {
 #ifdef ULTRA_PINBALL
-    gcall(F_SOUND, 1, (u32[]){0x2c});
+    if (up) gcall(F_SOUND, 1, (u32[]){0x2c});
+#elif defined LOST_CONTINENT
+    gcall(F_SOUND, 3, (u32[]){3003 - 2 * (u32)side + (u32)up, 0, 0});
 #else
+    if (up)
     gcall(F_SOUND, 3, (u32[]){3001, 0, 0});
 #endif
+    (void)side;
 }
 static void turn_flippers(void)
 {
@@ -244,10 +252,8 @@ static void turn_flippers(void)
         flip[s].moved = 1; /* the game can only draw the next position */
         flip[s].last = t < 130 ? flip[s].last + 100 : moment;
         flip[s].state += flip[s].want ? 1 : -1;
-        if (flip[s].want && flip[s].state == 2) {
-            flipper_sound();
-            flip[s].ring = 1;
-        }
+        if (flip[s].state == (flip[s].want ? 2 : 0)) flipper_sound(s, flip[s].want);
+        if (flip[s].want && flip[s].state == 2) flip[s].ring = 1;
     }
 }
 
@@ -297,7 +303,7 @@ void hook_flippers_done(void)
     M32(A_PAUSED) = paused;
     for (int s = 0; s < 2; s++) {
         flip[s].want = flippers_enabled() && M32(A_PRESSED + 4 * s);
-        u32 held = fvar(s, FLIPPER_HELD), f = M32(0x4617f4 + M32(A_TABLE) * 0x4c);
+        u32 held = fvar(s, FLIPPER_HELD), f = FLIPPER_RAISED;
         if (flip[s].want && flip[s].before == 2 && flip[s].state == 2 && (i32)M32(held) < 7) M32(held)++;
         if (flip[s].ring && f) gcall(f, 1, (u32[]){(u32)s}); /* the table reacts to a raised flipper */
         flip[s].ring = 0;
@@ -630,6 +636,10 @@ static void build_plain(void)
         M32(0x46f178) = (M32(0x46f178) + 11) % 12;
         M32(0x46f17c) = 9;
     }
+#elif defined LOST_CONTINENT
+    save(A_FLIPPERS - 0x10, MAX_FLIPPERS * FLIPPER_SIZE);
+    save(A_BALL, 4);
+    save(0x43d0b8, 4); /* shade of a sprite */
 #endif
     gcall(F_DRAW_LIST, 0, NULL);
     memcpy(plain, g_fb, sizeof plain);
@@ -677,8 +687,27 @@ static int overlaps(SDL_FRect a, const Sprite *s, double x, double y)
 
 /* Exact version of the game's projection, which cuts everything to whole pixels: corner and size
  * of the ball (it is centred with its real size, but only drawn with 14 to 20 pixels) */
+#ifdef LOST_CONTINENT
+static void view(const double p[3], double *x, double *y)
+{
+    u32 c = M32(A_CAMERA);
+    double v[3] = {0};
+    for (u32 k = 0; k < 3; k++)
+        for (u32 j = 0; j < 3; j++) v[k] += (p[j] - (i16)M16(c + 8 + 2 * j)) * (i16)M16(c + 0x20 + 6 * j + 2 * k) / 16384.;
+    double s = v[2] < 0 ? (i16)M16(c + 0x34) / -v[2] : 0;
+    *x = (i16)M16(c + 0x36) + v[0] * s;
+    *y = (i16)M16(c + 0x38) - v[1] * s;
+}
+#endif
 static void project(int i, const double p[3], double *x, double *y, double *size)
 {
+#ifdef LOST_CONTINENT
+    double edge[3] = {2 * (i16)M16(A_BALLS + (u32)i * BALL_SIZE + 0x14), p[1], p[2]}, cy;
+    view(edge, size, &cy);
+    *size = fabs(SCR_W / 2 - *size);
+    view(p, x, y);
+    *x -= *size / 2, *y -= *size / 2;
+#else
     double v[3], s = 1 << (M16(A_VIEW_SHIFT) & 15);
     for (u32 k = 0; k < 3; k++) {
         v[k] = (i32)M32(A_VIEW + 0x4c + 4 * k);
@@ -688,7 +717,8 @@ static void project(int i, const double p[3], double *x, double *y, double *size
     *size = (2 * r + (r >> 1)) * s / v[1];
     *x = v[0] * s / v[1] + (i16)M16(A_VIEW_SHIFT + 2) - *size / 2;
     *y = (i16)M16(A_VIEW_SHIFT + 4) - v[2] * s / v[1] - *size / 2;
-#ifdef ULTRA_PINBALL
+#endif
+#if defined ULTRA_PINBALL || defined LOST_CONTINENT
     *x -= 1, *y -= 1; /* the bitmap has a border */
 #endif
     if (*x < 0) *x = 0;
@@ -726,10 +756,15 @@ static void draw_between(double f, double passed)
     save(0x46f16c, 0x9c);
     save(A_PAGE, 0x10);
 #else
-    save(0x4686a0, A_BALLS + NBALL * BALL_SIZE - 0x4686a0);
+    save(A_BALL_STATE, A_BALLS + NBALL * BALL_SIZE - A_BALL_STATE);
 #endif
     save(A_LAYERS, layers() * LAYER_SIZE);
+#ifdef LOST_CONTINENT
+    save(0x449ccc, 4);   /* a ball is near the score */
+    save(0x445314, 8);   /* result of the projection */
+#else
     save(A_VIEW, 0x80);
+#endif
     for (u32 i = 0; i < layers(); i++) {
         u32 l = A_LAYERS + i * LAYER_SIZE + 0x10;
         M32(l) = layer_flags[i] | (parts ? M32(l) : 0);
@@ -933,6 +968,7 @@ int enh_wide(void)
     return g_wide && in_loop && !overlay_open() && M32(A_PAGE) && user_covers(M32(M32(A_PAGE) + 8));
 }
 
+#ifndef LOST_CONTINENT
 /* Text has a soft shadow, which is darkened stone: grey and not brighter than the empty panel */
 static int stone(u32 c, u32 empty)
 {
@@ -984,3 +1020,4 @@ void enh_panel(u32 *out)
             if (best <= 5) out[y * SCR_W + x] = best <= 2 ? 0xe0000000 : 0x80000000;
         }
 }
+#endif

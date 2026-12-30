@@ -15,6 +15,7 @@
 
 u32 call_guest(u32 addr, int n, const u32 *args);
 u32 rt_register(const char *name, void (*fn)(void)); /* returns a pseudo address */
+void rt_load_image(const char *file, const char *sha256, u32 base);
 u32 galloc(u32 size);
 void gfree(u32 addr);
 u32 galloc_size(u32 addr); /* of the block that contains addr, in bytes */
@@ -23,6 +24,12 @@ void rt_exit(int code);
 void rt_fatal(const char *fmt, ...);
 extern int g_trace;
 extern u32 g_last_error;
+
+/* ---- DLLs of the game (library.c) */
+u32 library_load(const char *name);
+void library_free(u32 module);
+u32 library_function(u32 module, const char *name);
+const char *library_name(u32 module);
 
 /* ---- Paths */
 extern char g_data_dir[1024], g_user_dir[1024], g_sf2_path[1024];

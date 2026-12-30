@@ -113,6 +113,8 @@ void hook_move_rest(void);
 
 typedef struct { u32 addr; void (*fn)(void); } rt_func;
 typedef struct { u32 iat; const char *name; void (*fn)(void); } rt_import;
+typedef struct { const char *name; u32 base, entry; const char *sha256; } rt_library;
+extern const rt_library rt_libraries[]; /* DLLs of the game, each at an address of its own */
 extern const rt_func rt_funcs[];
 extern const rt_import rt_imports[];
 extern const char rt_exe_sha256[];

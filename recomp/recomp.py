@@ -1,6 +1,6 @@
-"""Static recompiler: PINBALL2.EXE or PINBALL.EXE (x86-32, Borland C++) -> portable C.
+"""Static recompiler: PINBALL2.EXE, PINBALL.EXE or PINBALL3.EXE (x86-32, Borland C++) -> portable C.
 
-Usage: recomp.py program output_folder
+Usage: recomp.py program output_folder [library ...]
 """
 import bisect
 import collections
@@ -92,7 +92,31 @@ GAMES = {
     '58385331077c0f3949e5b6320a8079e15af02d95002ab3dd4670c96e6ff9af54': CREEP_NIGHT,
     '4e675a78ba3aa5dc11d5f85f494e4beaefc7f2ea7b85f5f0ab9dc6264946696b': ULTRA_PINBALL,
 }
+LOST_CONTINENT = {
+    0x4050fc: 'hook_step',
+    0x405146: 'hook_flippers',
+    0x40514b: 'hook_flippers_done hook_physics',
+    0x405150: 'hook_physics_done',
+    0x405169: 'hook_balls',
+    0x40516e: 'hook_balls_done',
+    0x4051a6: 'hook_wait',
+    0x4051b1: 'hook_wait_done',
+    0x4051ba: 'hook_loop_end',
+    0x4062c4: 'hook_scores',    # new entry
+    0x4064ac: 'hook_scores',
+    0x4091f2: 'hook_scores',    # table cleared
+    0x416d85: 'hook_move_begin',    # physics of the balls
+    0x416ff2: 'hook_move_length',
+    0x4178fa: 'hook_move_hit',
+    0x41b39d: 'hook_move_restart',
+    0x41b451: 'hook_move_restart',
+    0x41c5d7: 'hook_move_rail',
+    0x4073af: 'hook_move_forces',
+    0x407455: 'hook_move_rest',
+}
+GAMES['67b6fe08be195b5d2d9ccd912f1170bf104b3d040b80806f363e5b53ccd5c899'] = LOST_CONTINENT
 HOOKS = {}
+DLL_BASE = 0x910000                 # libraries follow the stack, each at an address of its own
 
 
 class Unsupported(Exception):
@@ -597,29 +621,52 @@ def emit(ins, live):
 
 # ---------------------------------------------------------------- Analysis
 class Image:
-    def __init__(self, path):
-        self.pe = pe = pefile.PE(path)
-        self.sha = hashlib.sha256(open(path, 'rb').read()).hexdigest()
-        im = bytearray(pe.get_memory_mapped_image())
-        im += b'\0' * (pe.OPTIONAL_HEADER.SizeOfImage - len(im))
-        self.im = bytes(im)
-        s = pe.sections[0]
-        self.lo, self.hi = BASE + s.VirtualAddress, BASE + s.VirtualAddress + s.Misc_VirtualSize
-        self.relocs = sorted(BASE + e.rva for r in pe.DIRECTORY_ENTRY_BASERELOC for e in r.entries if e.type == 3)
+    """The program and its libraries in one address space. The libraries all want the same address,
+    so each one is relocated; the loader of the runtime does the same."""
+
+    def __init__(self, path, libraries=()):
+        self.im = bytearray()
+        self.ranges, self.relocs, self.imports, self.entries, self.libraries = [], [], {}, [], []
+        self.sha, self.entry = self.add(path, BASE)
+        base = DLL_BASE
+        for p in libraries:
+            sha, entry = self.add(p, base)
+            self.libraries.append((os.path.basename(p).upper(), base, entry, sha))
+            base = BASE + len(self.im)
+        self.im = bytes(self.im)
+        self.relocs.sort()
         self.relset = set(self.relocs)
-        self.imports = {}
-        for d in pe.DIRECTORY_ENTRY_IMPORT:
-            for i in d.imports:
-                self.imports[i.address] = i.name.decode()
         self.md = Cs(CS_ARCH_X86, CS_MODE_32)
         self.md.detail = True
         self.cache = {}
+
+    def add(self, path, base):
+        with open(path, 'rb') as f:
+            data = f.read()
+        pe = pefile.PE(data=data)
+        im = bytearray(pe.get_memory_mapped_image())
+        im += b'\0' * ((pe.OPTIONAL_HEADER.SizeOfImage - len(im)) if base == BASE else -len(im) % 0x10000)
+        delta = base - pe.OPTIONAL_HEADER.ImageBase
+        for e in (e for r in pe.DIRECTORY_ENTRY_BASERELOC for e in r.entries if e.type == 3):
+            self.relocs.append(base + e.rva)
+            if delta:
+                v = int.from_bytes(im[e.rva:e.rva + 4], 'little') + delta
+                im[e.rva:e.rva + 4] = (v & 0xffffffff).to_bytes(4, 'little')
+        s = pe.sections[0]
+        self.ranges.append((base + s.VirtualAddress, base + s.VirtualAddress + s.Misc_VirtualSize))
+        for d in pe.DIRECTORY_ENTRY_IMPORT:
+            for i in d.imports:
+                self.imports[i.address + delta] = i.name.decode()
+        if hasattr(pe, 'DIRECTORY_ENTRY_EXPORT'):
+            self.entries += [base + x.address for x in pe.DIRECTORY_ENTRY_EXPORT.symbols]
+        self.im += b'\0' * (base - BASE - len(self.im)) + im
+        return hashlib.sha256(data).hexdigest(), base + pe.OPTIONAL_HEADER.AddressOfEntryPoint
 
     def u32(self, a):
         return int.from_bytes(self.im[a - BASE:a - BASE + 4], 'little')
 
     def code(self, a):
-        return self.lo <= a < self.hi
+        return any(lo <= a < hi for lo, hi in self.ranges)
 
     def ins(self, a):
         if a not in self.cache:
@@ -749,7 +796,7 @@ def liveness(f, flagret, flagin, entries):
 
 
 def main():
-    img = Image(sys.argv[1])
+    img = Image(sys.argv[1], sys.argv[3:])
     if img.sha not in GAMES:
         sys.exit('Unknown version of the program: ' + img.sha)
     HOOKS.update(GAMES[img.sha])
@@ -758,7 +805,7 @@ def main():
         CHANGES.clear()
     out = sys.argv[2]
     os.makedirs(out, exist_ok=True)
-    seeds = {BASE + img.pe.OPTIONAL_HEADER.AddressOfEntryPoint} | set(PARTS)
+    seeds = {img.entry} | set(PARTS) | {e for _, _, e, _ in img.libraries} | ({e for e in img.entries if img.code(e)} if img.libraries else set())
     for r in img.relocs:
         if not img.code(r) and img.code(img.u32(r)):
             seeds.add(img.u32(r))
@@ -829,7 +876,10 @@ def main():
     t += ['{0x%x,f_%x},' % (a, a) for a in sorted(funcs)]
     t += ['{0,0}};', 'const rt_import rt_imports[]={']
     t += ['{0x%x,"%s",hle_%s},' % (a, n, n) for a, n in sorted(img.imports.items())]
-    t += ['{0,0,0}};', 'const char rt_exe_sha256[]=EXE_SHA256;', 'const u32 rt_entry=0x%xu;' % (BASE + img.pe.OPTIONAL_HEADER.AddressOfEntryPoint)]
+    t += ['{0,0,0}};', 'const char rt_exe_sha256[]=EXE_SHA256;', 'const u32 rt_entry=0x%xu;' % img.entry]
+    t += ['const rt_library rt_libraries[]={']
+    t += ['{"%s",0x%xu,0x%xu,"%s"},' % x for x in img.libraries]
+    t += ['{0,0,0,0}};']
     open(os.path.join(out, 'tables.c'), 'w', newline='\n').write('\n'.join(t) + '\n')
     print('Files:', len(chunks), 'unsupported (traps only):', dict(unsup.most_common(40)))
 
@@ -924,7 +974,7 @@ def gen(img, funcs, f, flagret, flagin, unsup):
             if prev_end is None:
                 s += 'return;'
         if a in HOOKS:
-            s = 'SAVE();' + HOOKS[a] + '();' + (LOAD if a in CHANGES else '') + s
+            s = 'SAVE();' + ''.join(h + '();' for h in HOOKS[a].split()) + (LOAD if a in CHANGES else '') + s
         o.append(lab + s)
     if prev_end is not None:
         o.append(goto(prev_end))

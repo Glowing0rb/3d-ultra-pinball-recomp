@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Builds Creep Night or 3-D Ultra Pinball natively for Windows, Linux and macOS from your own
-copy of the game. The script recognizes which of the two it is.
+"""Builds 3-D Ultra Pinball, Creep Night or The Lost Continent natively for Windows, Linux and
+macOS from your own copy of the game. The script recognizes which of the three it is.
 
     python3 build.py <ISO, BIN or game folder> [--target linux|windows|macos|all]
 
 Contains no original game data. Needs only Python 3.8+ and, on the first run,
 internet access: compiler (Zig), SDL2, Python modules and a soundfont are downloaded
-to toolchain/dl/ and checked against pinned hashes. The result in dist/<system>/ (Creep Night)
-or dist/ultrapinball/<system>/ is for your own use only, because it contains the translated game.
+to toolchain/dl/ and checked against pinned hashes. The result in dist/<system>/ (Creep Night),
+dist/ultrapinball/<system>/ or dist/lostcontinent/<system>/ is for your own use only, because it
+contains the translated game.
 """
 import argparse
 import concurrent.futures as cf
@@ -61,6 +62,10 @@ GAMES = [
     Game("3-D Ultra Pinball", "PINBALL.EXE", "4e675a78ba3aa5dc11d5f85f494e4beaefc7f2ea7b85f5f0ab9dc6264946696b",
          ["PINBALL.EXE", "RESOURCE.001", "RESOURCE.002", "RESOURCE.MAP", "SHELL/UPB.AVI", "SHELL/FINALE.AVI"],
          "ultrapinball", "ultrapinball", ["-DULTRA_PINBALL"]),
+    Game("3-D Ultra Pinball: The Lost Continent", "PINBALL3.EXE", "67b6fe08be195b5d2d9ccd912f1170bf104b3d040b80806f363e5b53ccd5c899",
+         ["PINBALL3.EXE", "PINBALL3.DAT", "RESOURCE.001", "RESOURCE.MAP", "INTRO1.AVI", "INTRO2.AVI", "FINAL1.AVI", "FINAL2.AVI"] +
+         [n + ".DLL" for n in "L0 L1 L4 L5 T0 T2 T3 T4 T5 V0 V1 V2 V3 V4 V5".split()],
+         "lostcontinent", "lostcontinent", ["-DLOST_CONTINENT"]),
 ]
 
 
@@ -199,7 +204,7 @@ def import_game(source):
         die("No matching program found. Supported are the versions from the CDs:" +
             "".join("\n  %s: %s (SHA-256 %s...)" % (g.title, g.exe, g.sha[:16]) for g in GAMES))
     if len({g.title for g, _ in found}) > 1:
-        die("Both games found. Please give the folder of one of them.")
+        die("More than one game found. Please give the folder of one of them.")
     g, exe = found[0]
     print("  " + g.title)
     dest = os.path.join(ROOT, g.data)
@@ -212,7 +217,7 @@ def import_game(source):
             die("Missing file: " + n)
     todo.update({n[len(base):]: n for n in src.files if n.startswith(base + "MID/") and n.endswith(".MID")})
     # German and French are only placeholders on the CD of Creep Night
-    for n, where in (("PINBALL2.INI", "ENGLISH/"), ("OVERRIDE.DAT", "ENGLISH/LARGE/")) if g is GAMES[0] else ():
+    for n, where in (("PINBALL2.INI", "ENGLISH/"), ("OVERRIDE.DAT", "ENGLISH/LARGE/")) if g is GAMES[0] else (("OVERRIDE.DAT", "LARGE/"),) if g is GAMES[2] else ():
         for c in (where + n, base + n):
             if c in src.files:
                 todo[n] = c
@@ -364,7 +369,8 @@ def main():
         sf2 = fetch(*SF2)
     print("3/4 Recompiling")
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(mods), PYTHONIOENCODING="utf-8")
-    subprocess.run([sys.executable, os.path.join("recomp", "recomp.py"), os.path.join(game.data, game.exe), game.generated],
+    subprocess.run([sys.executable, os.path.join("recomp", "recomp.py"), os.path.join(game.data, game.exe), game.generated] +
+                   [os.path.join(game.data, n) for n in game.files if n.endswith(".DLL")],
                    cwd=ROOT, env=env, check=True)
     print("4/4 Compiling")
     for t in ("windows", "linux", "macos") if o.target == "all" else (o.target,):

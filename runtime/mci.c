@@ -109,6 +109,36 @@ static void mv_close(void)
     if (h) destroy_window(h);
 }
 static u32 le32(const u8 *p) { return p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24; }
+/* Sound of the videos of The Lost Continent: Microsoft ADPCM, 4 bits per sample. The caller has
+ * room for 2 samples per byte; returns the number of samples of all channels. */
+static u32 adpcm(const u8 *p, u32 n, u32 block, int ch, i16 *out)
+{
+    static const int adapt[16] = {230, 230, 230, 230, 307, 409, 512, 614, 768, 614, 512, 409, 307, 230, 230, 230};
+    static const int c1[7] = {256, 512, 0, 192, 240, 460, 392}, c2[7] = {0, -256, 0, 64, 0, -208, -232};
+    u32 o = 0, head = 7 * (u32)ch;
+    for (; n >= head; p += block, n -= block) {
+        u32 len = n < block ? n : block;
+        int k[2] = {0}, delta[2] = {0}, a[2] = {0}, b[2] = {0};
+#define LE16(q) (i16)((q)[0] | (q)[1] << 8)
+        for (int c = 0; c < ch; c++) {
+            k[c] = p[c] < 7 ? p[c] : 0;
+            delta[c] = LE16(p + ch + 2 * c), a[c] = LE16(p + 3 * ch + 2 * c), b[c] = LE16(p + 5 * ch + 2 * c);
+        }
+        for (int c = 0; c < ch; c++) out[o++] = (i16)b[c];
+        for (int c = 0; c < ch; c++) out[o++] = (i16)a[c];
+        for (u32 i = 0; i < 2 * (len - head); i++) {
+            int c = ch == 2 ? (int)(i & 1) : 0, v = p[head + i / 2] >> (i & 1 ? 0 : 4) & 15;
+            int s = (a[c] * c1[k[c]] + b[c] * c2[k[c]]) / 256 + (v > 7 ? v - 16 : v) * delta[c];
+            s = s > 32767 ? 32767 : s < -32768 ? -32768 : s;
+            b[c] = a[c], a[c] = s;
+            delta[c] = adapt[v] * delta[c] >> 8;
+            if (delta[c] < 16) delta[c] = 16;
+            out[o++] = (i16)s;
+        }
+        if (n <= block) break;
+    }
+    return o;
+}
 static int mv_open(const char *path, u32 parent)
 {
     mv_close();
@@ -121,7 +151,7 @@ static int mv_open(const char *path, u32 parent)
     n = (u32)fread(mv.buf, 1, n, f);
     fclose(f);
     u32 cc = 0;
-    int stream = -1, vid = -1, aud = -1, abits = 16;
+    int stream = -1, vid = -1, aud = -1, abits = 16, tag = 1, block = 0;
     u8 *pcm = NULL;
     for (u32 p = 12; p + 8 <= n;) {
         const u8 *c = mv.buf + p;
@@ -132,7 +162,7 @@ static int mv_open(const char *path, u32 parent)
         if (id == 0x68697661 && sz >= 40) mv.us = le32(d), mv.w = le32(d + 32), mv.h = le32(d + 36);
         else if (id == 0x68727473) { stream++; if (le32(d) == 0x73646976) vid = stream, cc = le32(d + 4); else if (le32(d) == 0x73647561) aud = stream; }
         else if (id == 0x66727473 && stream == vid && sz >= 40) { if (le32(d + 16)) cc = le32(d + 16); }
-        else if (id == 0x66727473 && stream == aud && sz >= 16) mv.au.ch = d[2], mv.au.rate = le32(d + 4), abits = d[14];
+        else if (id == 0x66727473 && stream == aud && sz >= 16) tag = d[0] | d[1] << 8, block = d[12] | d[13] << 8, mv.au.ch = d[2], mv.au.rate = le32(d + 4), abits = d[14];
         else if (c[0] == '0' && c[2] == 'd' && c[1] - '0' == vid) {
             if ((u32)mv.n == cap) { cap = cap ? cap * 2 : 256; mv.fo = realloc(mv.fo, cap * 4); mv.fs = realloc(mv.fs, cap * 4); }
             mv.fo[mv.n] = p + 8, mv.fs[mv.n++] = sz;
@@ -150,12 +180,16 @@ static int mv_open(const char *path, u32 parent)
         mv_close();
         return 0;
     }
-    if (pcm && mv.au.ch) {
+    if (pcm && tag == 2 && (mv.au.ch == 1 || mv.au.ch == 2) && abits == 4 && block > 14) {
+        mv.au.pcm = malloc(abytes * 4 + 16);
+        mv.au.frames = (int)adpcm(pcm, abytes, (u32)block, mv.au.ch, mv.au.pcm) / mv.au.ch;
+    } else if (pcm && mv.au.ch && tag == 1 && (abits == 8 || abits == 16)) {
         u32 s = abytes / (abits / 8);
         mv.au.pcm = malloc(s * 2 + 2);
         for (u32 i = 0; i < s; i++) mv.au.pcm[i] = abits == 8 ? (i16)((pcm[i] - 128) * 256) : ((i16 *)pcm)[i];
         mv.au.frames = s / mv.au.ch;
     }
+    else if (pcm) rt_log("Video %s: sound format %d is not supported", path, tag);
     free(pcm);
     mv.px = calloc(mv.w * mv.h, 4);
     mv.hwnd = create_plain_window(parent ? parent : main_hwnd(), mv.w, mv.h);

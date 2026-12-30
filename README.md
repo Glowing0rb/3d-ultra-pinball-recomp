@@ -1,8 +1,9 @@
-# Creep Night and 3-D Ultra Pinball – native ports by static recompilation
+# 3-D Ultra Pinball 1 to 3 – native ports by static recompilation
 
-Makes **3-D Ultra Pinball: Creep Night** (Sierra/Dynamix, 1996) and its predecessor
-**3-D Ultra Pinball** playable natively on current Windows and Linux (including the Steam
-Deck), without Wine or an emulator. A macOS build is available but **experimental and untested**.
+Makes the first three games of the series by Sierra/Dynamix, **3-D Ultra Pinball**,
+**3-D Ultra Pinball: Creep Night** (1996) and **3-D Ultra Pinball: The Lost Continent** (1997),
+playable natively on current Windows and Linux (including the Steam Deck), without Wine or an
+emulator. A macOS build is available but **experimental and untested**.
 
 **This project contains no part of the games.** It only contains the recompiler and its own
 runtime. You need your own copy of each game.
@@ -16,24 +17,26 @@ You need Python 3.8+, about 1 GB of disk space and, for the first build, interne
     python3 build.py CD.iso --soundfont none     # without music
 
 Instead of an image (`.iso`, `.bin`) you can pass the folder of an installation. The script
-recognizes the game by the SHA-256 checksum of its program and accepts only these two files:
+recognizes the game by the SHA-256 checksum of its program and accepts only these three files:
 
 | Game | Program | Result |
 |---|---|---|
 | Creep Night | `PINBALL2.EXE` (1.0, English) | `dist/<system>/creepnight` |
 | 3-D Ultra Pinball | `PINBALL.EXE` (English) | `dist/ultrapinball/<system>/ultrapinball` |
+| The Lost Continent | `PINBALL3.EXE` (English) | `dist/lostcontinent/<system>/lostcontinent` |
 
     58385331077c0f3949e5b6320a8079e15af02d95002ab3dd4670c96e6ff9af54  PINBALL2.EXE
     4e675a78ba3aa5dc11d5f85f494e4beaefc7f2ea7b85f5f0ab9dc6264946696b  PINBALL.EXE
+    67b6fe08be195b5d2d9ccd912f1170bf104b3d040b80806f363e5b53ccd5c899  PINBALL3.EXE
 
-Both are the English versions. We do not know whether German or other localized versions with
+All of them are the English versions. We do not know whether German or other localized versions with
 different programs exist. If yours has another checksum, the build stops: the port relies on
 fixed addresses in the program, so another version needs its own support. To check your file, use
 `sha256sum PINBALL.EXE` on Linux, `shasum -a 256 PINBALL.EXE` on macOS or
 `Get-FileHash PINBALL.EXE` in PowerShell.
 
 `<system>` is `windows` (where the program ends in `.exe`), `linux` or `macos`. Any supported
-system can build for all three. Both games can be built side by side. Keep the whole folder
+system can build for all three. All games can be built side by side. Keep the whole folder
 together; you can move it anywhere. **`dist/`, `game*/`, `generated*/` and `build/` contain
 original game content or code derived from it. Do not redistribute them.**
 
@@ -57,7 +60,8 @@ already built the same targets.
 ### Steam Deck
 
 Build in desktop mode or copy the `linux` folder from `dist/`, then use *Add a Game → Add a
-Non-Steam Game* in Steam and select `creepnight` or `ultrapinball`. Do not enable Proton.
+Non-Steam Game* in Steam and select `creepnight`, `ultrapinball` or
+`lostcontinent`. Do not enable Proton.
 
 ### macOS (experimental)
 
@@ -90,20 +94,20 @@ the keys in the game or turn off the shortcuts in the system settings.
 | Fullscreen | F11, Alt+Enter | in the menu |
 
 Keys can be changed in the preferences of the game; the gamepad follows. The table shows the keys
-of Creep Night; 3-D Ultra Pinball lists its own under *F10*.
+of Creep Night and The Lost Continent; 3-D Ultra Pinball lists its own under *F10*.
 
 No menu or minigame needs a mouse. A frame marks the selected button; it appears with the first
 arrow key or as soon as a gamepad is used, and disappears when the mouse is moved.
 
 - **High score name with a gamepad:** up/down changes the letter, right adds one, left or B deletes, A is OK.
-- **Shooting Gallery and Ghostaga:** Enter, Space, the plunger key or any of A, B, X, Y, L1, R1 shoots.
-- **Goblins on the ropes:** left/right selects a skull, Enter, Space or A confirms.
+- **Shooting Gallery and Ghostaga (Creep Night):** Enter, Space, the plunger key or any of A, B, X, Y, L1, R1 shoots.
+- **Goblins on the ropes (Creep Night):** left/right selects a skull, Enter, Space or A confirms.
 - **Key assignment by keyboard:** the arrow keys can be assigned like any other key, so they select
   buttons only after all keys have been set.
 
 ## Display options
 
-Both games have the same options. All of them are off by default. Change them with *F10 → Display options* or in `PORT.INI`.
+All games have the same options. All of them are off by default. Change them with *F10 → Display options* or in `PORT.INI`.
 
 - **Frame rate** (`FrameRate`): `0` = original (40 fps), `-1` = unlimited, any other number from
   40 = cap in fps. The game still calculates 40 steps per second, so physics and speed stay the
@@ -121,22 +125,25 @@ Both games have the same options. All of them are off by default. Change them wi
 - **Widescreen table** (`Widescreen=0/1`): removes the status panel and shows scores, balls and
   messages on the table instead. The table then has a ratio of about 1.55:1, so 16:10 screens are
   almost filled and 16:9 screens keep narrow borders. Menus and videos stay 4:3.
+  The tables of The Lost Continent have no status panel and already fill a 4:3 screen, so nothing
+  is removed there. Instead, the picture continues at the sides: mirrored, blurred and darker.
 
 ## Options
 
 `--window`, `--fullscreen`, or a data folder as an argument. Saved games, high scores,
 settings and `log.txt` are stored in `%APPDATA%\CreepNight` on Windows,
 `~/.local/share/CreepNight` on Linux and `~/Library/Application Support/CreepNight` on macOS;
-for 3-D Ultra Pinball the folder is called `UltraPinball`. `PORT.INI` in that folder has a
+for the other games the folder is called `UltraPinball` or `LostContinent`. `PORT.INI` in that folder has a
 `[Port]` section with `Fullscreen=0/1`, `Smooth=0/1` and the display options above. High scores are saved right after they are entered.
 
 ## How it works
 
 1. `recomp/recomp.py` finds all functions of the EXE with the help of its relocation table
-   and translates each x86 instruction to C (`generated/`).
+   and translates each x86 instruction to C (`generated/`). The Lost Continent keeps the rules of
+   its tables in 15 DLLs; they are translated together with the EXE, each at an address of its own.
 2. `runtime/` replaces the parts of Win32, GDI, DirectSound, MCI and the HMI sound library that
-   the games use with SDL2, a MIDI synthesizer (TinySoundFont) and decoders for Cinepak and
-   Indeo 3. `runtime/game.h` holds what differs between the games.
+   the games use with SDL2, a MIDI synthesizer (TinySoundFont) and decoders for Cinepak,
+   Indeo 3 and MS ADPCM. `runtime/game.h` holds what differs between the games.
 3. `build.py` downloads Zig (used as the C compiler) and SDL2 and builds everything.
 
 `recomp/selftest.py` compares the translated instructions with a CPU emulator. It needs the

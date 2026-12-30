@@ -170,7 +170,7 @@ void midi_play(void)
     cur = song, song_ms = 0, song_on = song != NULL;
 #ifndef ULTRA_PINBALL
     char v[16];
-    ini_get("PINBALL2.INI", "PINBALL2", "MUSIC_VOLUME", "65", v, sizeof v);
+    ini_get(INI_FILE, INI_SECTION, "MUSIC_VOLUME", "65", v, sizeof v);
     midi_volume(atoi(v) / 65.f);
 #endif
     UNLOCK();

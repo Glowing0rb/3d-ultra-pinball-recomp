@@ -340,7 +340,12 @@ static u32 put_str(u32 o, u32 n, const char *s)
 HLE(GetCurrentDirectoryA) { RET(2, put_str(ARG(1), ARG(0), GUEST_DIR)); }
 HLE(SetCurrentDirectoryA) { RET(1, 1); }
 HLE(GetWindowsDirectoryA) { RET(2, put_str(ARG(0), ARG(1), "C:\\WINDOWS")); }
-HLE(GetModuleFileNameA) { RET(3, put_str(ARG(1), ARG(2), GUEST_DIR "\\" GAME_EXE)); }
+HLE(GetModuleFileNameA)
+{
+    char p[300];
+    snprintf(p, sizeof p, GUEST_DIR "\\%s", library_name(ARG(0)));
+    RET(3, put_str(ARG(1), ARG(2), p));
+}
 HLE(GetLogicalDrives) { RET(0, 4); }
 
 /* ---------------------------------------------------------------- Process */
@@ -353,11 +358,19 @@ HLE(GetCommandLineA) { static u32 s; RET(0, static_str(&s, GUEST_DIR "\\" GAME_E
 HLE(GetEnvironmentStrings) { static u32 s; RET(0, static_str(&s, "PATH=C:\\\0\0", 10)); }
 HLE(GetStartupInfoA) { memset(GP(ARG(0)), 0, 68); M32(ARG(0)) = 68; RET(1, 0); }
 HLE(GetModuleHandleA) { RET(1, ARG(0) ? 0x0F000000 : 0x400000); }
-HLE(LoadLibraryA) { RET(1, sos_library(GSTR(ARG(0)))); }
-HLE(FreeLibrary) { RET(1, 1); }
+HLE(LoadLibraryA)
+{
+    u32 m = library_load(GSTR(ARG(0)));
+    RET(1, m ? m : sos_library(GSTR(ARG(0))));
+}
+HLE(FreeLibrary) { library_free(ARG(0)); RET(1, 1); }
 HLE(GetProcAddress)
 {
     if (ARG(0) == SOS_MODULE) RET(2, sos_function(GSTR(ARG(1))));
+    if (ARG(1) > 0xffff && ARG(0) < 0x0F000000) {
+        u32 f = library_function(ARG(0), GSTR(ARG(1)));
+        if (f) RET(2, f);
+    }
     if (ARG(1) > 0xffff)
         for (const rt_import *m = rt_imports; m->fn; m++) if (!strcmp(m->name, GSTR(ARG(1)))) RET(2, M32(m->iat));
     RET(2, 0);
@@ -374,7 +387,7 @@ HLE(GlobalMemoryStatus)
     u32 p = ARG(0), m = 128u << 20;
     M32(p) = 32, M32(p + 4) = 10, M32(p + 8) = m, M32(p + 12) = m - (16u << 20), M32(p + 16) = m, M32(p + 20) = m;
     M32(p + 24) = 0x7fff0000, M32(p + 28) = 0x70000000;
-#ifndef ULTRA_PINBALL
+#if !defined ULTRA_PINBALL && !defined LOST_CONTINENT
     /* Performance rating the game never sets but checks right after this call:
      * from 4 up it picks the 640x480 videos (Cinepak) instead of the small Indeo ones */
     M32(0x46c964) = 4;

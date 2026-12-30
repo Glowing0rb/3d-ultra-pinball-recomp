@@ -5,11 +5,17 @@ u32 g_fb[SCR_W * SCR_H];
 int g_dirty = 1;
 SDL_Window *g_win;
 static SDL_Renderer *ren;
-static SDL_Texture *tex, *big, *panel;
+static SDL_Texture *tex, *big;
 static int fs, bigk;
 static u32 last;
 static int wide;     /* the last image showed the table only */
 static int win_wide; /* the window was sized for the widescreen table */
+#ifdef LOST_CONTINENT
+static int wide_width(int h) { return h * 16 / 9; }
+#else
+static SDL_Texture *panel;
+static int wide_width(int h) { return h * SCR_W / TABLE_H; }
+#endif
 
 void video_init(int fullscreen)
 {
@@ -21,7 +27,7 @@ void video_init(int fullscreen)
     int k = 1;
     if (!SDL_GetDesktopDisplayMode(0, &dm)) while ((k + 1) * SCR_W <= dm.w * 9 / 10 && (k + 1) * SCR_H <= dm.h * 9 / 10) k++;
     g_win = SDL_CreateWindow(GAME_TITLE, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                             g_wide ? SCR_H * k * SCR_W / TABLE_H : SCR_W * k, SCR_H * k,
+                             g_wide ? wide_width(SCR_H * k) : SCR_W * k, SCR_H * k,
                              SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (fs ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
     win_wide = g_wide;
     if (!g_win) rt_fatal("Window: %s", SDL_GetError());
@@ -36,8 +42,10 @@ void video_init(int fullscreen)
         bigk = 3;
         big = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_TARGET, SCR_W * bigk, SCR_H * bigk);
     }
+#ifndef LOST_CONTINENT
     panel = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, SCR_W, PANEL_H);
     SDL_SetTextureBlendMode(panel, SDL_BLENDMODE_BLEND);
+#endif
     SDL_RenderSetVSync(ren, g_fps && g_vsync);
     SDL_StopTextInput();
     SDL_RendererInfo ri;
@@ -56,7 +64,7 @@ void video_settings(void)
     SDL_RenderSetVSync(ren, g_fps && g_vsync);
     if (win_wide != g_wide && !(SDL_GetWindowFlags(g_win) & (SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_MAXIMIZED))) {
         SDL_GetWindowSize(g_win, &w, &h); /* no borders around the table */
-        SDL_SetWindowSize(g_win, h * SCR_W / (g_wide ? TABLE_H : SCR_H), h);
+        SDL_SetWindowSize(g_win, g_wide ? wide_width(h) : h * SCR_W / SCR_H, h);
     }
     win_wide = g_wide;
     g_dirty = 1;
@@ -107,6 +115,7 @@ static u32 *compose(void)
     overlay_draw(px);
     return px;
 }
+#ifndef LOST_CONTINENT
 /* The status panel at 3/4 size: scores in the corners, balls or a message in the middle */
 static void draw_panel(SDL_Rect r)
 {
@@ -135,6 +144,62 @@ static void draw_panel(SDL_Rect r)
     SDL_RenderCopy(ren, panel, &sr, &dr);
 #endif
 }
+#else
+/* The tables of The Lost Continent have the shape of the screen and no status panel. On a wide
+ * screen their edges go on at the sides: mirrored, more and more blurred and darker. */
+#define SIDE_W (SCR_W / 4)
+#define SIDE_H (SCR_H / 4)
+static void draw_sides(SDL_Rect r)
+{
+    static SDL_Texture *t[2];
+    static u16 sharp[SIDE_H][SIDE_W][3], soft[SIDE_H][SIDE_W][3], h[SIDE_H][SIDE_W][3];
+    static u32 out[SIDE_H][SIDE_W];
+    enum { R = 5 };
+    for (int y = 0; y < SIDE_H; y++)
+        for (int x = 0; x < SIDE_W; x++)
+            for (int c = 0; c < 3; c++) {
+                int v = 0;
+                for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) v += g_fb[(4 * y + j) * SCR_W + 4 * x + i] >> 8 * c & 255;
+                sharp[y][x][c] = (u16)(v / (overlay_open() ? 64 : 16));
+            }
+#define AT(i, n) ((i) < 0 ? 0 : (i) >= (n) ? (n) - 1 : (i))
+    for (int y = 0; y < SIDE_H; y++)
+        for (int x = 0; x < SIDE_W; x++)
+            for (int c = 0; c < 3; c++) {
+                int v = 0;
+                for (int i = -R; i <= R; i++) v += sharp[y][AT(x + i, SIDE_W)][c];
+                h[y][x][c] = (u16)(v / (2 * R + 1));
+            }
+    for (int y = 0; y < SIDE_H; y++)
+        for (int x = 0; x < SIDE_W; x++)
+            for (int c = 0; c < 3; c++) {
+                int v = 0;
+                for (int i = -R; i <= R; i++) v += h[AT(y + i, SIDE_H)][x][c];
+                soft[y][x][c] = (u16)(v / (2 * R + 1));
+            }
+    int n = (r.x * SIDE_W + r.w - 1) / r.w;
+    if (n > SIDE_W) n = SIDE_W;
+    for (int s = 0; s < 2; s++) {
+        for (int y = 0; y < SIDE_H; y++)
+            for (int d = 0; d < n; d++) { /* distance from the table */
+                int from = s ? SIDE_W - 1 - d : d, blur = d < 12 ? d : 12, light = d < 60 ? 190 - 2 * d : 70;
+                u32 p = 0;
+                for (int c = 0; c < 3; c++)
+                    p |= (u32)((sharp[y][from][c] * (12 - blur) + soft[y][from][c] * blur) / 12 * light / 256) << 8 * c;
+                out[y][s ? d : SIDE_W - 1 - d] = p;
+            }
+        if (!t[s]) {
+            t[s] = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STREAMING, SIDE_W, SIDE_H);
+            SDL_SetTextureScaleMode(t[s], SDL_ScaleModeLinear);
+        }
+        SDL_UpdateTexture(t[s], NULL, out, SIDE_W * 4);
+        SDL_Rect a = {s ? 0 : SIDE_W - n, 0, n, SIDE_H};
+        int w = n * r.w / SIDE_W;
+        SDL_Rect to = {s ? r.x + r.w : r.x - w, r.y, w, r.h};
+        SDL_RenderCopy(ren, t[s], &a, &to);
+    }
+}
+#endif
 void video_present(int force)
 {
     u32 t = SDL_GetTicks();
@@ -157,9 +222,14 @@ void video_present(int force)
     }
     SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
     SDL_RenderClear(ren);
+#ifdef LOST_CONTINENT
+    if (g_wide && r.x > 0) draw_sides(r);
+#endif
     SDL_RenderCopy(ren, s, &src, &r);
     enh_render(ren, r);
+#ifndef LOST_CONTINENT
     if (wide) draw_panel(r);
+#endif
     if (shot_path[0]) save_window();
     SDL_RenderPresent(ren);
 }

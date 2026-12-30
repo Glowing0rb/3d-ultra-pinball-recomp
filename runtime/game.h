@@ -1,5 +1,6 @@
 /* What differs between the supported games: names, screen layout and addresses in the program.
- * build.py defines ULTRA_PINBALL for 3-D Ultra Pinball, the predecessor of Creep Night. */
+ * build.py defines ULTRA_PINBALL for 3-D Ultra Pinball, the predecessor of Creep Night, and
+ * LOST_CONTINENT for the third part, which shares most of its code with Creep Night. */
 #pragma once
 #ifdef ULTRA_PINBALL
 /* ================================================================ 3-D Ultra Pinball */
@@ -71,6 +72,81 @@
 #define A_FLIPPER_KEYS 0x46f1d4u /* virtual keys: left, right */
 #define A_PLUNGER_KEY 0x46f1ccu
 #define A_NUDGE_KEY 0x46f1d0u
+#elif defined LOST_CONTINENT
+/* ================================================================ 3-D Ultra Pinball: The Lost Continent */
+#define GAME_TITLE "The Lost Continent"
+#define GAME_EXE "PINBALL3.EXE"
+#define GAME_USER_DIR "LostContinent"
+
+#define TABLE_H 480   /* the whole screen, scores and messages are drawn on the table */
+
+#define A_CONTROLS 0x45cbb4u     /* list of everything that can be clicked */
+#define A_DEADLINE 0x444aa0u   /* time of the last step */
+#define A_BALLS 0x4458b8u      /* 7 balls of 0xc0 bytes: velocity +0, position +6 (3 x i16) */
+#define NBALL 7
+#define BALL_SIZE 0xc0u
+#define B_TIME 0x18u           /* used part of the step in percent */
+#define B_WAY 0x2eu            /* way in the rest of the step (3 x i16) */
+#define B_COUNTERS 0x78u       /* three counters, once per step */
+#define B_ON 0x84u
+#define A_NLAYERS 0x4458acu    /* layers that can cover a ball, flags at +0x10 */
+#define A_LAYERS 0x445df8u
+#define LAYER_SIZE 0x50u
+#define A_PAGE 0x449c80u       /* finished image, clean background */
+#define A_BACK 0x449c84u
+#define A_LIST 0x44e0e4u       /* sprite lists: current, previous, their lengths (i16) */
+#define A_LIST_OLD 0x44e0e8u
+#define A_COUNT_OLD 0x44e0ecu
+#define A_COUNT 0x44e0eeu
+#define ENTRY 40u
+#define E_BALL 0x10u              /* offsets in an entry of the list */
+#define E_X 0u
+#define E_Y 4u
+#define E_W 8u
+#define E_H 0xcu
+#define E_BITMAP 0x18u
+#define E_ANIM 0x1cu
+#define E_INDEX 0x20u
+#define E_SIZE 0x20u           /* image number of a ball */
+#define E_USED 0x1cu           /* 0: not an animation */
+#define E_FLAGS 0x24u
+#define FL_SHADOW 0x80
+#define FL_PLACED 0x40           /* drawn at x, y, otherwise at its own place */
+#define FL_SKIP 0x92
+#define F_DRAW_BALLS 0x4075edu
+#define F_DRAW_LIST 0x416845u
+#define F_SET_PAGE 0x42bb20u
+#define F_SET_CLIP 0x42a520u
+#define F_GET_BITMAP 0x41f4c8u
+#define F_DRAW_BITMAP 0x429f0cu
+#define F_DRAW_SPRITE 0x401246u
+#define F_SAVE_SCORES 0x409859u
+#define F_PHYSICS 0x416d74u
+#define F_SOUND 0x40e375u
+#define A_BALL 0x4458b4u       /* ball that is being calculated */
+#define A_CLIP 0x45d750u       /* clipping of the current page */
+#define A_PAGES 0x47df90u
+#define A_MAGNET 0x43e88cu     /* layer of the active magnet or -1 */
+#define A_TABLE 0x43e2ecu
+#define A_PRESSED 0x449d04u    /* flipper keys (or Auto Play) at the last step: left, right */
+#define A_PAUSED 0x449cc4u
+#define A_FROZEN 0x449cd4u     /* flippers stay where they are */
+#define A_STEP 0x43e2fcu       /* counts the steps */
+#define A_CAMERA 0x43e9b4u     /* position +8, matrix +0x20 (i16, 14 bit), focal length +0x34, centre x, y */
+#define A_FLIPPERS 0x44ab20u   /* first layer +4, previous state +8, state +12 (0..2) */
+#define FLIPPER_SIZE 0x84u
+#define FLIPPER_HELD 0x70u     /* steps since it was raised */
+#define MAX_FLIPPERS 8
+#define A_NFLIPPERS 0x449c90u
+#define A_FLIPPER_ANIM 0x449cb0u
+#define A_FLIPPER_KEYS 0x449e68u /* virtual keys: left, right */
+#define A_BALL_STATE 0x4458a0u /* variables in front of the balls that drawing changes */
+#define A_NO_FLIPPERS 0x449c98u, 0x449cc8u, 0x449cd8u /* conditions that switch them off */
+#define A_HIDDEN_FLIPPER 0x449d28u
+#define FLIPPER_RAISED M32(0x440654u) /* function of the table */
+#define INI_FILE "PINBALL3.INI"
+#define INI_SECTION "PINBALL3"
+
 #else
 /* ================================================================ Creep Night */
 #define GAME_TITLE "Creep Night"
@@ -142,4 +218,10 @@
 #define A_NFLIPPERS 0x46c754u
 #define A_FLIPPER_ANIM 0x46c774u
 #define A_FLIPPER_KEYS 0x46c8d8u /* virtual keys: left, right */
+#define A_BALL_STATE 0x4686a0u /* variables in front of the balls that drawing changes */
+#define A_NO_FLIPPERS 0x46c75cu, 0x46c78cu, 0x46c79cu /* conditions that switch them off */
+#define A_HIDDEN_FLIPPER 0x46c7ecu
+#define FLIPPER_RAISED M32(0x4617f4u + M32(A_TABLE) * 0x4c) /* function of the table */
+#define INI_FILE "PINBALL2.INI"
+#define INI_SECTION "PINBALL2"
 #endif

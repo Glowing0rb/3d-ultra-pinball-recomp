@@ -1,5 +1,6 @@
 # Original game data and anything derived from it must NEVER enter the repository
 *.iso
+*.ISO
 /game/
 /generated/
 /game-*/

@@ -88,13 +88,14 @@ u32 galloc_size(u32 a)
 
 /* ---------------------------------------------------------------- Calls */
 #define CODE_LO 0x401000u
-#define CODE_N 0x60000u
+static u32 code_n;
 static void (**ftab)(void);
 static struct { const char *name; void (*fn)(void); } hle[512];
 static int nhle;
 
 u32 rt_register(const char *name, void (*fn)(void))
 {
+    for (int i = 0; i < nhle; i++) if (hle[i].fn == fn && !strcmp(hle[i].name, name)) return HLE_BASE + 16 * (u32)i;
     if (nhle >= 512) rt_fatal("Too many runtime functions");
     hle[nhle].name = name;
     hle[nhle].fn = fn;
@@ -103,7 +104,7 @@ u32 rt_register(const char *name, void (*fn)(void))
 
 void rt_call(u32 a)
 {
-    if (a >= CODE_LO && a - CODE_LO < CODE_N && ftab[a - CODE_LO]) {
+    if (a >= CODE_LO && a - CODE_LO < code_n && ftab[a - CODE_LO]) {
         ftab[a - CODE_LO]();
         return;
     }
@@ -131,30 +132,42 @@ u32 call_guest(u32 addr, int n, const u32 *args)
 }
 
 /* ---------------------------------------------------------------- Loading */
-static void load_exe(void)
+/* Loads the program or one of its DLLs and moves it to its address */
+void rt_load_image(const char *file, const char *sha256, u32 to)
 {
-    FILE *f = guest_open(GUEST_DIR "\\" GAME_EXE, 0, 0);
+    char path[300];
+    snprintf(path, sizeof path, GUEST_DIR "\\%s", file);
+    FILE *f = guest_open(path, 0, 0);
     if (!f)
-        rt_fatal(GAME_EXE " not found in:\n%s\n\nPlease run build.py with your own game CD first, "
-                 "or pass the data folder as an argument.", g_data_dir);
+        rt_fatal("%s not found in:\n%s\n\nPlease run build.py with your own game CD first, "
+                 "or pass the data folder as an argument.", file, g_data_dir);
     fseek(f, 0, SEEK_END);
     long n = ftell(f);
     fseek(f, 0, SEEK_SET);
     u8 *b = malloc(n);
-    if (fread(b, 1, n, f) != (size_t)n) rt_fatal(GAME_EXE " is not readable");
+    if (fread(b, 1, n, f) != (size_t)n) rt_fatal("%s is not readable", file);
     fclose(f);
     char hex[65];
     sha256_hex(b, n, hex);
-    if (strcmp(hex, rt_exe_sha256)) rt_fatal(GAME_EXE " does not match this recompilation.\nFound:    %s\nExpected: %s", hex, rt_exe_sha256);
+    if (strcmp(hex, sha256)) rt_fatal("%s does not match this recompilation.\nFound:    %s\nExpected: %s", file, hex, sha256);
     u32 pe = *(u32 *)(b + 0x3c);
     u32 nsec = *(u16 *)(b + pe + 6), opt = *(u16 *)(b + pe + 20), base = *(u32 *)(b + pe + 52);
-    memcpy(GP(base), b, 0x400);
+    memcpy(GP(to), b, 0x400);
     for (u32 i = 0; i < nsec; i++) {
         u8 *s = b + pe + 24 + opt + 40 * i;
         u32 va = *(u32 *)(s + 12), rs = *(u32 *)(s + 16), ro = *(u32 *)(s + 20);
-        if (ro + rs <= (u32)n) memcpy(GP(base + va), b + ro, rs);
+        u32 vs = *(u32 *)(s + 8);
+        if (!memcmp(s, ".debug", 6)) continue;
+        if (vs > rs) memset(GP(to + va + rs), 0, vs - rs);
+        if (ro + rs <= (u32)n) memcpy(GP(to + va), b + ro, rs);
     }
+    if (to != base) /* relocate */
+        for (u32 r = to + *(u32 *)(b + pe + 160), e = r + *(u32 *)(b + pe + 164); r < e && M32(r + 4) > 8; r += M32(r + 4))
+            for (u32 i = 8; i + 1 < M32(r + 4); i += 2)
+                if (M16(r + i) >> 12 == 3) M32(to + M32(r) + (M16(r + i) & 0xfff)) += to - base;
     free(b);
+    for (const rt_import *m = rt_imports; m->fn; m++)
+        if (m->iat >= to && m->iat - to < M32(to + pe + 80)) M32(m->iat) = rt_register(m->name, m->fn);
 }
 
 
@@ -201,11 +214,11 @@ int main(int argc, char **argv)
     rt_log("Data: %s\nUser: %s", g_data_dir, g_user_dir);
 
     g_mem = calloc(1, (size_t)GUEST_SIZE + 65536);
-    ftab = calloc(CODE_N, sizeof *ftab);
+    for (const rt_func *f = rt_funcs; f->fn; f++) if (f->addr - CODE_LO >= code_n) code_n = f->addr - CODE_LO + 1;
+    ftab = calloc(code_n, sizeof *ftab);
     if (!g_mem || !ftab) rt_fatal("Not enough memory");
-    load_exe();
+    rt_load_image(GAME_EXE, rt_exe_sha256, 0x400000);
     for (const rt_func *f = rt_funcs; f->fn; f++) ftab[f->addr - CODE_LO] = f->fn;
-    for (const rt_import *m = rt_imports; m->fn; m++) M32(m->iat) = rt_register(m->name, m->fn);
 
     if (fs < 0) {
         char v[16];
