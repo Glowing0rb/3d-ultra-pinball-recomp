@@ -20,7 +20,7 @@ void video_init(int fullscreen)
     SDL_DisplayMode dm;
     int k = 1;
     if (!SDL_GetDesktopDisplayMode(0, &dm)) while ((k + 1) * SCR_W <= dm.w * 9 / 10 && (k + 1) * SCR_H <= dm.h * 9 / 10) k++;
-    g_win = SDL_CreateWindow("Creep Night", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+    g_win = SDL_CreateWindow(GAME_TITLE, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                              g_wide ? SCR_H * k * SCR_W / TABLE_H : SCR_W * k, SCR_H * k,
                              SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (fs ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
     win_wide = g_wide;
@@ -112,7 +112,15 @@ static void draw_panel(SDL_Rect r)
     static u32 px[SCR_W * PANEL_H];
     enh_panel(px);
     SDL_UpdateTexture(panel, NULL, px, SCR_W * 4);
-    int message = M32(0x475258) != 0, w = r.w * 3 / 4, h = PANEL_H * w / SCR_W, y = r.y + r.h - h;
+    int w = r.w * 3 / 4, h = PANEL_H * w / SCR_W, y = r.y + r.h - h;
+#ifdef ULTRA_PINBALL /* balls and player on the left, score on the right */
+    int left = w * 300 / SCR_W, right = w * 340 / SCR_W;
+    SDL_Rect a = {0, 0, 300, PANEL_H}, b = {300, 0, 340, PANEL_H};
+    SDL_Rect da = {r.x, y, left, h}, db = {r.x + r.w - right, y, right, h};
+    SDL_RenderCopy(ren, panel, &a, &da);
+    SDL_RenderCopy(ren, panel, &b, &db);
+#else
+    int message = M32(0x475258) != 0;
     if (message) {
         SDL_Rect d = {r.x + (r.w - w) / 2, y, w, h};
         SDL_RenderCopy(ren, panel, NULL, &d);
@@ -124,6 +132,7 @@ static void draw_panel(SDL_Rect r)
     SDL_RenderCopy(ren, panel, &sl, &dl);
     SDL_RenderCopy(ren, panel, &sm, &dm);
     SDL_RenderCopy(ren, panel, &sr, &dr);
+#endif
 }
 void video_present(int force)
 {
@@ -198,7 +207,7 @@ void script_step(void)
         else if (!strcmp(c, "winshot")) { snprintf(shot_path, sizeof shot_path, "%s", a); g_dirty = 1; }
         else if (!strcmp(c, "size")) { SDL_SetWindowSize(g_win, x, y); g_dirty = 1; }
         else if (!strcmp(c, "poke")) { unsigned ad = 0, v = 0; if (sscanf(a, "%x %u", &ad, &v) == 2 && ad < GUEST_SIZE - 4) M32(ad) = v; }
-        else if (!strcmp(c, "log")) rt_log("Script: %s (time %u, step %u, frames %u)", a, ticks(), M32(0x45d2a4), g_frames);
+        else if (!strcmp(c, "log")) rt_log("Script: %s (time %u, step %u, frames %u)", a, ticks(), M32(A_STEP), g_frames);
         else if (!strcmp(c, "cursor")) rt_log("Cursor %s: %x", a, user_cursor());
         else if (!strcmp(c, "quit")) rt_exit(0);
     }

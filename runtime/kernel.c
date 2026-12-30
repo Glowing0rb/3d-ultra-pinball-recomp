@@ -270,6 +270,33 @@ HLE(GetFileSize)
     if (ARG(1)) M32(ARG(1)) = 0;
     RET(2, n);
 }
+/* 16-bit style file functions */
+HLE(_lopen)
+{
+    FILE *f = guest_open(GSTR(ARG(0)), 0, 0); /* only used for reading */
+    if (g_trace) rt_log("_lopen %s -> %s", GSTR(ARG(0)), f ? "ok" : "missing");
+    for (int i = 0; f && i < 128; i++) if (!fh[i]) { fh[i] = f; RET(2, FH0 + i); }
+    if (f) fclose(f);
+    RET(2, -1);
+}
+HLE(_hread)
+{
+    FILE *f = hfile(ARG(0));
+    u32 b = ARG(1), n = ARG(2);
+    RET(3, f && b < GUEST_SIZE && n <= GUEST_SIZE - b ? (u32)fread(GP(b), 1, n, f) : (u32)-1);
+}
+HLE(_llseek)
+{
+    FILE *f = hfile(ARG(0));
+    if (!f || fseek(f, (i32)ARG(1), ARG(2) == 0 ? SEEK_SET : ARG(2) == 1 ? SEEK_CUR : SEEK_END)) RET(3, -1);
+    RET(3, ftell(f));
+}
+HLE(_lclose)
+{
+    FILE *f = hfile(ARG(0));
+    if (f) { fclose(f); fh[ARG(0) - FH0] = NULL; }
+    RET(1, 0);
+}
 HLE(FlushFileBuffers) { FILE *f = hfile(ARG(0)); if (f) fflush(f); RET(1, 1); }
 HLE(GetFileType) { RET(1, hfile(ARG(0)) ? 1 : 2); }
 HLE(DeleteFileA)
@@ -277,6 +304,13 @@ HLE(DeleteFileA)
     char p[1600], rel[512];
     to_rel(GSTR(ARG(0)), rel, sizeof rel);
     RET(1, rel[0] && find_ci(g_user_dir, rel, p, sizeof p) && remove(p) == 0); /* user data only */
+}
+HLE(MoveFileA)
+{
+    char from[1600], to[1600], rel[512];
+    to_rel(GSTR(ARG(0)), rel, sizeof rel);
+    int ok = rel[0] && find_ci(g_user_dir, rel, from, sizeof from) && !guest_resolve(GSTR(ARG(1)), to, sizeof to, 1);
+    RET(2, ok && rename(from, to) == 0);
 }
 HLE(GetFileAttributesA)
 {
@@ -306,7 +340,7 @@ static u32 put_str(u32 o, u32 n, const char *s)
 HLE(GetCurrentDirectoryA) { RET(2, put_str(ARG(1), ARG(0), GUEST_DIR)); }
 HLE(SetCurrentDirectoryA) { RET(1, 1); }
 HLE(GetWindowsDirectoryA) { RET(2, put_str(ARG(0), ARG(1), "C:\\WINDOWS")); }
-HLE(GetModuleFileNameA) { RET(3, put_str(ARG(1), ARG(2), GUEST_DIR "\\PINBALL2.EXE")); }
+HLE(GetModuleFileNameA) { RET(3, put_str(ARG(1), ARG(2), GUEST_DIR "\\" GAME_EXE)); }
 HLE(GetLogicalDrives) { RET(0, 4); }
 
 /* ---------------------------------------------------------------- Process */
@@ -315,14 +349,15 @@ static u32 static_str(u32 *slot, const char *s, u32 n)
     if (!*slot) { *slot = galloc(n); memcpy(GP(*slot), s, n); }
     return *slot;
 }
-HLE(GetCommandLineA) { static u32 s; RET(0, static_str(&s, GUEST_DIR "\\PINBALL2.EXE", sizeof GUEST_DIR + 14)); }
+HLE(GetCommandLineA) { static u32 s; RET(0, static_str(&s, GUEST_DIR "\\" GAME_EXE, sizeof GUEST_DIR "\\" GAME_EXE + 1)); }
 HLE(GetEnvironmentStrings) { static u32 s; RET(0, static_str(&s, "PATH=C:\\\0\0", 10)); }
 HLE(GetStartupInfoA) { memset(GP(ARG(0)), 0, 68); M32(ARG(0)) = 68; RET(1, 0); }
 HLE(GetModuleHandleA) { RET(1, ARG(0) ? 0x0F000000 : 0x400000); }
-HLE(LoadLibraryA) { RET(1, 0); }
+HLE(LoadLibraryA) { RET(1, sos_library(GSTR(ARG(0)))); }
 HLE(FreeLibrary) { RET(1, 1); }
 HLE(GetProcAddress)
 {
+    if (ARG(0) == SOS_MODULE) RET(2, sos_function(GSTR(ARG(1))));
     if (ARG(1) > 0xffff)
         for (const rt_import *m = rt_imports; m->fn; m++) if (!strcmp(m->name, GSTR(ARG(1)))) RET(2, M32(m->iat));
     RET(2, 0);
@@ -339,9 +374,11 @@ HLE(GlobalMemoryStatus)
     u32 p = ARG(0), m = 128u << 20;
     M32(p) = 32, M32(p + 4) = 10, M32(p + 8) = m, M32(p + 12) = m - (16u << 20), M32(p + 16) = m, M32(p + 20) = m;
     M32(p + 24) = 0x7fff0000, M32(p + 28) = 0x70000000;
+#ifndef ULTRA_PINBALL
     /* Performance rating the game never sets but checks right after this call:
      * from 4 up it picks the 640x480 videos (Cinepak) instead of the small Indeo ones */
     M32(0x46c964) = 4;
+#endif
     RET(1, 0);
 }
 HLE(ExitProcess) { rt_log("ExitProcess(%u)", ARG(0)); rt_exit((int)ARG(0)); }
@@ -372,6 +409,22 @@ HLE(VirtualFree)
 {
     if (ARG(2) & 0x8000) gfree(ARG(0));
     RET(3, 1);
+}
+
+/* Handles are the addresses themselves */
+HLE(GlobalAlloc) { RET(2, galloc(ARG(1))); }
+HLE(GlobalLock) { RET(1, ARG(0)); }
+HLE(GlobalUnlock) { RET(1, 0); }
+HLE(GlobalHandle) { RET(1, ARG(0)); }
+HLE(GlobalFree) { gfree(ARG(0)); RET(1, 0); }
+HLE(GetEnvironmentVariableA) { RET(3, 0); }
+/* Only used to start the help viewer */
+HLE(CreateProcessA)
+{
+    rt_log("CreateProcess %s %s", ARG(0) ? GSTR(ARG(0)) : "", ARG(1) ? GSTR(ARG(1)) : "");
+    memset(GP(ARG(9)), 0, 16);
+    overlay_help();
+    RET(10, 1);
 }
 
 /* ---------------------------------------------------------------- Time */

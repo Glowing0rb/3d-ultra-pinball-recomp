@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Builds Creep Night natively for Windows, Linux and macOS from your own copy of the game.
+"""Builds Creep Night or 3-D Ultra Pinball natively for Windows, Linux and macOS from your own
+copy of the game. The script recognizes which of the two it is.
 
     python3 build.py <ISO, BIN or game folder> [--target linux|windows|macos|all]
 
 Contains no original game data. Needs only Python 3.8+ and, on the first run,
 internet access: compiler (Zig), SDL2, Python modules and a soundfont are downloaded
-to toolchain/dl/ and checked against pinned hashes. The result in dist/<system>/ is for
-your own use only, because it contains the translated game.
+to toolchain/dl/ and checked against pinned hashes. The result in dist/<system>/ (Creep Night)
+or dist/ultrapinball/<system>/ is for your own use only, because it contains the translated game.
 """
 import argparse
 import concurrent.futures as cf
@@ -24,7 +25,6 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.join(ROOT, "toolchain")
-EXE_SHA = "58385331077c0f3949e5b6320a8079e15af02d95002ab3dd4670c96e6ff9af54"
 PYPI = "https://files.pythonhosted.org/packages/"
 ZIG = {
     ("windows", "x86_64"): ("zig-x86_64-windows-0.14.1.zip", "554f5378228923ffd558eac35e21af020c73789d87afeabf4bfd16f2e6feed2c"),
@@ -44,7 +44,24 @@ SDL_WIN = ("https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/
 SDL_LINUX = (PYPI + "2b/1c/91fb667c3968b420de5dd76e840259b44b876b6fc84c5889151633fcc06e/pysdl2_dll-2.32.10-py2.py3-none-manylinux_2_28_x86_64.whl", "1e6139e3ce832d95d8376b77f4c9288bef34d6b131f844f2a5fcc8873ce8e6da")
 SDL_MAC = (PYPI + "5e/cb/356315a7a30dff1d6b155d70c5293043fa683c52aae2eda236bab163081f/pysdl2_dll-2.32.10-py2.py3-none-macosx_11_0_universal2.whl", "5ccbd89cd2a032f4ac890606dfe5c33874c0e5e909b2e667438ad7d7fc7fcc5d")
 SF2 = ("https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/684543d5e5efaef08d02be50dcda8d552478fa60/GeneralUser-GS.sf2", "9575028c7a1f589f5770fccc8cff2734566af40cd26ed836944e9a5152688cfe")
-FILES = ["PINBALL2.EXE", "RESOURCE.001", "RESOURCE.MAP", "INTRO1.AVI", "INTRO2.AVI", "FINAL1.AVI", "FINAL2.AVI"]
+
+
+class Game:
+    def __init__(self, title, exe, sha, files, program, sub, flags):
+        self.title, self.exe, self.sha, self.files, self.program, self.flags = title, exe, sha, files, program, flags
+        self.sub = sub                                       # folder below build/ and dist/
+        suffix = "-" + sub if sub else ""
+        self.data, self.generated = "game" + suffix, "generated" + suffix
+
+
+GAMES = [
+    Game("3-D Ultra Pinball: Creep Night", "PINBALL2.EXE", "58385331077c0f3949e5b6320a8079e15af02d95002ab3dd4670c96e6ff9af54",
+         ["PINBALL2.EXE", "RESOURCE.001", "RESOURCE.MAP", "INTRO1.AVI", "INTRO2.AVI", "FINAL1.AVI", "FINAL2.AVI"],
+         "creepnight", "", []),
+    Game("3-D Ultra Pinball", "PINBALL.EXE", "4e675a78ba3aa5dc11d5f85f494e4beaefc7f2ea7b85f5f0ab9dc6264946696b",
+         ["PINBALL.EXE", "RESOURCE.001", "RESOURCE.002", "RESOURCE.MAP", "SHELL/UPB.AVI", "SHELL/FINALE.AVI"],
+         "ultrapinball", "ultrapinball", ["-DULTRA_PINBALL"]),
+]
 
 
 def die(msg):
@@ -173,41 +190,52 @@ class Folder:
             return f.read()
 
 
-def import_game(source, dest):
+def import_game(source):
+    """Finds one of the supported games, copies its files and returns it."""
     src = Folder(source) if os.path.isdir(source) else Iso(source)
-    exe = [n for n in src.files if n.split("/")[-1] == "PINBALL2.EXE" and hashlib.sha256(src.get(n)).hexdigest() == EXE_SHA]
-    if not exe:
-        die("No matching PINBALL2.EXE found. Supported is version 1.0 from the CD (SHA-256 %s...)." % EXE_SHA[:16])
-    base = exe[0][:-len("PINBALL2.EXE")]
+    found = [(g, n) for g in GAMES for n in src.files
+             if n.split("/")[-1] == g.exe and hashlib.sha256(src.get(n)).hexdigest() == g.sha]
+    if not found:
+        die("No matching program found. Supported are the versions from the CDs:" +
+            "".join("\n  %s: %s (SHA-256 %s...)" % (g.title, g.exe, g.sha[:16]) for g in GAMES))
+    if len({g.title for g, _ in found}) > 1:
+        die("Both games found. Please give the folder of one of them.")
+    g, exe = found[0]
+    print("  " + g.title)
+    dest = os.path.join(ROOT, g.data)
+    base = exe[:-len(g.exe)]
     todo = {}
-    for n in FILES:
+    for n in g.files:
         if base + n in src.files:
             todo[n] = base + n
         elif not n.endswith(".AVI"):
             die("Missing file: " + n)
     todo.update({n[len(base):]: n for n in src.files if n.startswith(base + "MID/") and n.endswith(".MID")})
-    # German and French are only placeholders on the CD
-    for n, where in (("PINBALL2.INI", "ENGLISH/"), ("OVERRIDE.DAT", "ENGLISH/LARGE/")):
+    # German and French are only placeholders on the CD of Creep Night
+    for n, where in (("PINBALL2.INI", "ENGLISH/"), ("OVERRIDE.DAT", "ENGLISH/LARGE/")) if g is GAMES[0] else ():
         for c in (where + n, base + n):
             if c in src.files:
                 todo[n] = c
                 break
-    os.makedirs(os.path.join(dest, "MID"), exist_ok=True)
     for n, s in todo.items():
-        with open(os.path.join(dest, *n.split("/")), "wb") as f:
-            f.write(src.get(s))
+        p = os.path.join(dest, *n.split("/"))
+        data = src.get(s)                                    # the source may be the destination
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write(data)
     print("  %d files imported" % len(todo))
+    return g
 
 
 # ---------------------------------------------------------------- Compiling
-def compile_all(zig, target, inc, jobs):
-    out = os.path.join(ROOT, "build", target)
+def compile_all(zig, target, inc, jobs, game):
+    out = os.path.join(ROOT, "build", game.sub, target)
     os.makedirs(out, exist_ok=True)
     triple = {"windows": "x86_64-windows-gnu", "linux": "x86_64-linux-gnu.2.28",
               "macos-x86_64": "x86_64-macos.11.0", "macos-aarch64": "aarch64-macos.11.0"}[target]
     flags = ["-target", triple, "-O2", "-fno-sanitize=undefined", "-fno-strict-aliasing", "-w",
-             "-I" + inc, "-Iruntime", "-Igenerated"]
-    src = [os.path.join(d, f) for d in ("generated", "runtime") for f in sorted(os.listdir(os.path.join(ROOT, d))) if f.endswith(".c")]
+             "-I" + inc, "-Iruntime", "-I" + game.generated] + game.flags
+    src = [os.path.join(d, f) for d in (game.generated, "runtime") for f in sorted(os.listdir(os.path.join(ROOT, d))) if f.endswith(".c")]
     env = dict(os.environ, ZIG_GLOBAL_CACHE_DIR=os.path.join(TOOLS, "cache"), ZIG_LOCAL_CACHE_DIR=os.path.join(TOOLS, "cache"))
 
     def cc(args):
@@ -240,7 +268,7 @@ def fat_binary(slices, dest):
         f.write(head.ljust(start, b"\0") + body)
 
 
-def build_macos(zig, inc, jobs, dist):
+def build_macos(zig, inc, jobs, dist, game):
     fw = "SDL2.framework/Versions/A/"
     lib = os.path.join(ROOT, "build", "macos-libSDL2.dylib")
     os.makedirs(os.path.dirname(lib), exist_ok=True)
@@ -256,11 +284,11 @@ def build_macos(zig, inc, jobs, dist):
     os.chmod(os.path.join(dist, *fw.split("/"), "SDL2"), 0o755)
     slices = []
     for arch, cpu, sub in (("x86_64", 0x01000007, 3), ("aarch64", 0x0100000C, 0)):
-        triple, objs, cc = compile_all(zig, "macos-" + arch, inc, jobs)
-        out = os.path.join(ROOT, "build", "macos-" + arch, "creepnight")
+        triple, objs, cc = compile_all(zig, "macos-" + arch, inc, jobs, game)
+        out = os.path.join(ROOT, "build", game.sub, "macos-" + arch, game.program)
         cc(["-target", triple, "-s", "-o", out] + objs + [lib, "-Wl,-rpath,@executable_path"])
         slices.append((cpu, sub, out))
-    prog = os.path.join(dist, "creepnight")
+    prog = os.path.join(dist, game.program)
     fat_binary(slices, prog)
     os.chmod(prog, 0o755)
     return prog
@@ -271,29 +299,29 @@ def build(target, zig, jobs, sf2, game):
                  lambda p: p.startswith("include/") or p in ("lib/libSDL2.dll.a", "bin/SDL2.dll"))
     # The archive holds 32 and 64 bit; headers are identical, libraries must be 64 bit
     inc = os.path.join(win, "include", "SDL2")
-    dist = os.path.join(ROOT, "dist", target)
+    dist = os.path.join(ROOT, "dist", game.sub, target)
     os.makedirs(dist, exist_ok=True)
     if target != "macos":
-        triple, objs, cc = compile_all(zig, target, inc, jobs)
+        triple, objs, cc = compile_all(zig, target, inc, jobs, game)
     if target == "macos":
-        prog = build_macos(zig, inc, jobs, dist)
+        prog = build_macos(zig, inc, jobs, dist, game)
     elif target == "windows":
         with zipfile.ZipFile(fetch(*SDL_WIN)) as z:
             pre = "SDL2-2.32.10/x86_64-w64-mingw32/"
-            lib = os.path.join(ROOT, "build", target, "libSDL2.dll.a")
+            lib = os.path.join(ROOT, "build", game.sub, target, "libSDL2.dll.a")
             for a, b in ((pre + "lib/libSDL2.dll.a", lib), (pre + "bin/SDL2.dll", os.path.join(dist, "SDL2.dll"))):
                 with open(b, "wb") as f:
                     f.write(z.read(a))
-        prog = os.path.join(dist, "creepnight.exe")
+        prog = os.path.join(dist, game.program + ".exe")
         cc(["-target", triple, "-s", "-Wl,--subsystem,windows", "-o", prog] + objs + [lib])
     else:
         lib = os.path.join(dist, "libSDL2-2.0.so.0")
         with zipfile.ZipFile(fetch(*SDL_LINUX)) as z, open(lib, "wb") as f:
             f.write(z.read("sdl2dll/dll/libSDL2-2.0.so"))
-        prog = os.path.join(dist, "creepnight")
+        prog = os.path.join(dist, game.program)
         cc(["-target", triple, "-s", "-o", prog] + objs + [lib, "-lm", "-Wl,-rpath,$ORIGIN"])
         os.chmod(prog, 0o755)
-    shutil.copytree(game, os.path.join(dist, "game"), dirs_exist_ok=True)
+    shutil.copytree(os.path.join(ROOT, game.data), os.path.join(dist, "game"), dirs_exist_ok=True)
     if sf2:
         shutil.copyfile(sf2, os.path.join(dist, "soundfont.sf2"))
     print("  done:", prog)
@@ -320,8 +348,7 @@ def main():
         die("Building is not supported on this system: %s %s" % host)
 
     print("1/4 Game data")
-    game = os.path.join(ROOT, "game")
-    import_game(o.source, game)
+    game = import_game(o.source)
     print("2/4 Tools")
     zig = os.path.join(unpack(fetch("https://ziglang.org/download/0.14.1/" + ZIG[host][0], ZIG[host][1]),
                               os.path.join(TOOLS, "zig-0.14.1-%s-%s" % host), 1), "zig.exe" if here == "windows" else "zig")
@@ -337,7 +364,7 @@ def main():
         sf2 = fetch(*SF2)
     print("3/4 Recompiling")
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(mods), PYTHONIOENCODING="utf-8")
-    subprocess.run([sys.executable, os.path.join("recomp", "recomp.py"), os.path.join(game, "PINBALL2.EXE"), "generated"],
+    subprocess.run([sys.executable, os.path.join("recomp", "recomp.py"), os.path.join(game.data, game.exe), game.generated],
                    cwd=ROOT, env=env, check=True)
     print("4/4 Compiling")
     for t in ("windows", "linux", "macos") if o.target == "all" else (o.target,):

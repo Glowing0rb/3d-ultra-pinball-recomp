@@ -1,4 +1,4 @@
-/* mciSendString: MIDI sequencer and AVI playback (Cinepak) */
+/* mciSendString: MIDI sequencer and AVI playback (Cinepak, Indeo 3) */
 #include "rt.h"
 
 /* ---------------------------------------------------------------- Cinepak */
@@ -10,7 +10,7 @@ static struct {
     int n, next, w, h, us;
     u32 *px;
     pcm_stream au;
-    int open, playing, mapped;
+    int open, playing, mapped, indeo;
     u32 t0, hwnd, notify;
     Strip st[4];
 } mv;
@@ -102,6 +102,7 @@ static void cinepak(const u8 *p, u32 n)
 static void mv_close(void)
 {
     stream_stop();
+    indeo3_free();
     free(mv.buf), free(mv.fo), free(mv.fs), free(mv.px), free(mv.au.pcm);
     u32 h = mv.hwnd;
     memset(&mv, 0, sizeof mv);
@@ -142,7 +143,8 @@ static int mv_open(const char *path, u32 parent)
         }
         p += 8 + ((sz + 1) & ~1u);
     }
-    if ((cc | 0x20202020) != 0x64697663 || !mv.n || mv.w < 1 || mv.h < 1 || mv.w > 1024 || mv.h > 1024) {
+    mv.indeo = (cc | 0x20202020) == 0x32337669;
+    if ((!mv.indeo && (cc | 0x20202020) != 0x64697663) || !mv.n || mv.w < 1 || mv.h < 1 || mv.w > 1024 || mv.h > 1024) {
         rt_log("Video %s: codec %08x is not supported", path, cc);
         free(pcm);
         mv_close();
@@ -166,7 +168,9 @@ void mci_poll(void)
     if (!mv.open || !mv.playing) return;
     int want = (int)((u64)(ticks() - mv.t0) * 1000 / (mv.us ? mv.us : 66667)), drawn = 0;
     while (mv.next < mv.n && mv.next <= want) {
-        if (mv.fs[mv.next]) cinepak(mv.buf + mv.fo[mv.next], mv.fs[mv.next]);
+        const u8 *p = mv.buf + mv.fo[mv.next];
+        if (mv.indeo) indeo3_frame(p, mv.fs[mv.next], mv.w, mv.h, mv.px);
+        else if (mv.fs[mv.next]) cinepak(p, mv.fs[mv.next]);
         mv.next++;
         drawn = 1;
     }

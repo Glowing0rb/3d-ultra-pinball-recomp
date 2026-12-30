@@ -33,7 +33,7 @@ void rt_fatal(const char *fmt, ...)
     va_end(ap);
     rt_log("FATAL: %s", b);
     fprintf(stderr, "%s\n", b);
-    if (!getenv("CN_SCRIPT")) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Creep Night", b, g_win);
+    if (!getenv("CN_SCRIPT")) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, GAME_TITLE, b, g_win);
     rt_exit(1);
 }
 
@@ -74,6 +74,16 @@ void gfree(u32 a)
     pg[i++] = 0;
     while (i < PAGES && pg[i] == 2) pg[i++] = 0;
     pg_hint = 0;
+}
+
+u32 galloc_size(u32 a)
+{
+    if (a < HEAP_LO || a >= GUEST_SIZE) return 0;
+    u32 i = (a - HEAP_LO) >> 12, n = 1;
+    while (i && pg[i] == 2) i--;
+    if (pg[i] != 1) return 0;
+    while (i + n < PAGES && pg[i + n] == 2) n++;
+    return n << 12;
 }
 
 /* ---------------------------------------------------------------- Calls */
@@ -123,19 +133,19 @@ u32 call_guest(u32 addr, int n, const u32 *args)
 /* ---------------------------------------------------------------- Loading */
 static void load_exe(void)
 {
-    FILE *f = guest_open(GUEST_DIR "\\PINBALL2.EXE", 0, 0);
+    FILE *f = guest_open(GUEST_DIR "\\" GAME_EXE, 0, 0);
     if (!f)
-        rt_fatal("PINBALL2.EXE not found in:\n%s\n\nPlease run build.py with your own game CD first, "
+        rt_fatal(GAME_EXE " not found in:\n%s\n\nPlease run build.py with your own game CD first, "
                  "or pass the data folder as an argument.", g_data_dir);
     fseek(f, 0, SEEK_END);
     long n = ftell(f);
     fseek(f, 0, SEEK_SET);
     u8 *b = malloc(n);
-    if (fread(b, 1, n, f) != (size_t)n) rt_fatal("PINBALL2.EXE is not readable");
+    if (fread(b, 1, n, f) != (size_t)n) rt_fatal(GAME_EXE " is not readable");
     fclose(f);
     char hex[65];
     sha256_hex(b, n, hex);
-    if (strcmp(hex, rt_exe_sha256)) rt_fatal("PINBALL2.EXE does not match this recompilation.\nFound:    %s\nExpected: %s", hex, rt_exe_sha256);
+    if (strcmp(hex, rt_exe_sha256)) rt_fatal(GAME_EXE " does not match this recompilation.\nFound:    %s\nExpected: %s", hex, rt_exe_sha256);
     u32 pe = *(u32 *)(b + 0x3c);
     u32 nsec = *(u16 *)(b + pe + 6), opt = *(u16 *)(b + pe + 20), base = *(u32 *)(b + pe + 52);
     memcpy(GP(base), b, 0x400);
@@ -176,12 +186,12 @@ int main(int argc, char **argv)
     if (data) snprintf(g_data_dir, sizeof g_data_dir, "%s", data);
     else {
         snprintf(g_data_dir, sizeof g_data_dir, "%sgame", base ? base : "./");
-        if (!exists(g_data_dir, "PINBALL2.EXE") && exists("game", "PINBALL2.EXE")) strcpy(g_data_dir, "game");
+        if (!exists(g_data_dir, GAME_EXE) && exists("game", GAME_EXE)) strcpy(g_data_dir, "game");
     }
     snprintf(g_sf2_path, sizeof g_sf2_path, "%ssoundfont.sf2", base ? base : "./");
     if (getenv("CN_SF2")) snprintf(g_sf2_path, sizeof g_sf2_path, "%s", getenv("CN_SF2"));
     const char *u = getenv("CN_USER");
-    char *pref = u ? NULL : SDL_GetPrefPath("", "CreepNight");
+    char *pref = u ? NULL : SDL_GetPrefPath("", GAME_USER_DIR);
     snprintf(g_user_dir, sizeof g_user_dir, "%s", u ? u : pref ? pref : "./");
     size_t ul = strlen(g_user_dir);
     while (ul > 1 && (g_user_dir[ul - 1] == '/' || g_user_dir[ul - 1] == '\\')) g_user_dir[--ul] = 0;

@@ -13,45 +13,6 @@
  * its contents (everything that differs from the empty panel) are drawn over the table. */
 #include "rt.h"
 
-/* ---- Addresses in version 1.0 */
-#define A_DEADLINE 0x4668fcu   /* time of the last step */
-#define A_BALLS 0x4686b8u      /* 7 balls of 0xbc bytes: velocity +0, position +6 (3 x i16) */
-#define NBALL 7
-#define BALL_SIZE 0xbcu
-#define A_NLAYERS 0x4686acu    /* layers that can cover a ball, flags at +0x10 */
-#define A_LAYERS 0x468bdcu
-#define LAYER_SIZE 0x4cu
-#define A_PAGE 0x46c744u       /* finished image, clean background */
-#define A_BACK 0x46c748u
-#define A_LIST 0x475778u       /* sprite lists: current, previous, their lengths (i16) */
-#define A_LIST_OLD 0x47577cu
-#define A_COUNT_OLD 0x475780u
-#define A_COUNT 0x475782u
-#define ENTRY 36u
-#define F_DRAW_BALLS 0x404f3bu
-#define F_DRAW_LIST 0x414197u
-#define F_SET_PAGE 0x44b167u
-#define F_SET_CLIP 0x449538u
-#define F_GET_BITMAP 0x43cf20u
-#define F_DRAW_BITMAP 0x448f26u
-#define F_DRAW_SPRITE 0x43b992u
-#define F_SAVE_SCORES 0x40744fu
-#define F_PHYSICS 0x41471cu
-#define F_SOUND 0x40c1b0u
-#define A_BALL 0x4686b4u       /* ball that is being calculated */
-#define A_MAGNET 0x45d710u     /* layer of the active magnet or -1 */
-#define A_TABLE 0x45d294u
-#define A_PRESSED 0x46c7c8u    /* flipper keys (or Auto Play) at the last step: left, right */
-#define A_PAUSED 0x46c788u
-#define A_FROZEN 0x46c798u     /* flippers stay where they are */
-#define A_STEP 0x45d2a4u       /* counts the steps */
-#define A_VIEW 0x47619cu       /* camera: matrix +4 (i16, 14 bit), translation +0x4c */
-#define A_VIEW_SHIFT 0x476248u /* scale (shift), centre x, y (i16) */
-#define A_FLIPPERS 0x46d584u   /* previous state +8, state +12 (0..2) */
-#define FLIPPER_SIZE 0x84u
-#define A_NFLIPPERS 0x46c754u
-#define A_FLIPPER_ANIM 0x46c774u
-#define A_FLIPPER_KEYS 0x46c8d8u /* virtual keys: left, right */
 #define STEP_MS 25
 
 int g_fps, g_vsync, g_wide, g_parts; /* g_fps: 0 = as the original, -1 = unlimited, otherwise the cap */
@@ -101,19 +62,27 @@ static void parts_step(void);
 static void parts_end(void);
 static u32 layers(void) { u32 n = M32(A_NLAYERS); return n < 256 ? n : 256; }
 
+#ifdef ULTRA_PINBALL /* the mouse buttons also move the flippers */
+static int flipper_key(int side) { return user_key_down(M32(A_FLIPPER_KEYS + 4 * (u32)side)) || user_key_down(1 + (u32)side); }
+static int frozen(void) { return 0; }
+#else
+static int flipper_key(int side) { return user_key_down(M32(A_FLIPPER_KEYS + 4 * (u32)side)); }
+static int frozen(void) { return M32(A_FROZEN) != 0; }
+#endif
+
 /* Read the keys at the last moment, so that this step already reacts to them */
 void hook_step(void)
 {
     in_loop = 1, waiting = 0, have_balls = 0;
     sys_events();
-    for (u32 i = 0; i < 2; i++) key_seen[i] = user_key_down(M32(A_FLIPPER_KEYS + 4 * i));
+    for (u32 i = 0; i < 2; i++) key_seen[i] = flipper_key((int)i);
     parts_step();
 }
 static void read_balls(void)
 {
     for (int i = 0; i < NBALL; i++) {
         u32 b = A_BALLS + i * BALL_SIZE;
-        cur[i].on = M32(b + 0x84) && !M32(b + 0x7c);
+        cur[i].on = M32(b + B_ON) && !M32(b + B_COUNTERS + 4);
         for (u32 k = 0; k < 3; k++) cur[i].v[k] = (i16)M16(b + 2 * k), cur[i].p[k] = (i16)M16(b + 6 + 2 * k);
     }
 }
@@ -145,6 +114,16 @@ void hook_wait_done(void)
 /* The next loop may be on another table */
 void hook_loop_end(void) { in_loop = waiting = have_balls = 0, flush = 1; user_keys_taken(); parts_end(); }
 
+#ifdef ULTRA_PINBALL
+/* Windows with a title and a menu bar left only 423 lines for the table on a screen of 640x480,
+ * so the game squeezed its 480 lines into them. Here both windows get the whole screen. */
+void hook_main_window(void) { M32(0x46f634) = M32(0x46f638) = 0, M32(0x46f63c) = SCR_W, M32(0x46f640) = SCR_H; }
+void hook_table_window(void) { M32(0x46f644) = M32(0x46f648) = 0, M32(0x46f64c) = SCR_W, M32(0x46f650) = SCR_H; }
+
+/* One loop runs for the whole program, it also opens menus and other tables */
+void hook_state(void) { if (M32(A_STATE)) hook_loop_end(); }
+#endif
+
 /* ---------------------------------------------------------------- Frames between two steps */
 /* Balls that were moved elsewhere (tunnels, new ball) jump there instead of flying across */
 static int moves(int i)
@@ -160,11 +139,11 @@ static int moves(int i)
     return d <= 2 * v + 150;
 }
 
-static struct { u32 a, n; u8 *copy; } keep[8];
+static struct { u32 a, n; u8 *copy; } keep[16];
 static int nkeep;
 static void save(u32 a, u32 n)
 {
-    if (nkeep == 8) return;
+    if (nkeep == 16) return;
     keep[nkeep].a = a, keep[nkeep].n = n;
     keep[nkeep].copy = realloc(keep[nkeep].copy, n);
     memcpy(keep[nkeep].copy, GP(a), n);
@@ -201,9 +180,15 @@ void hook_scores(void) { gcall(F_SAVE_SCORES, 0, NULL); }
 static int part = 100, done;     /* percent: of the current call, already calculated of the next step */
 static int early;                /* call between two steps */
 static int rest[NBALL][4];       /* 1/100 units lost by rounding; last: on rails */
-static u32 magnet, moment;       /* moment: time in percent of a step */
+static u32 moment;               /* time in percent of a step */
 static struct { int state, from, want, ring, drawn, before, moved; u32 last; } flip[2];
-static u32 paused;
+#ifdef ULTRA_PINBALL
+static int flippers_enabled(void) { return !M32(0x46f19c) && !M32(0x46f1ec) && !M32(A_PAUSED); }
+static int hidden_flipper(int i) { (void)i; return 0; }
+#else
+static int flippers_enabled(void) { return !M32(0x46c75c) && !M32(0x46c78c) && M32(0x46c79c) != 0xffffffffu; }
+static int hidden_flipper(int i) { return i == 7 && M32(A_TABLE) == 1 && M32(0x46c7ec); } /* until it is earned */
+#endif
 
 static int nflippers(void);
 static u32 fvar(int i, u32 o) { return A_FLIPPERS + (u32)i * FLIPPER_SIZE + o; }
@@ -221,12 +206,11 @@ static void parts_step(void)
 }
 static void parts_end(void) { parts = done = 0, part = 100; }
 
-static int flippers_enabled(void) { return !M32(0x46c75c) && !M32(0x46c78c) && M32(0x46c79c) != 0xffffffffu; }
 /* Position the physics see: from is different while the flipper strikes */
 static void put_flippers(void)
 {
-    for (int i = 0; i < 8; i++) {
-        int hidden = i == 7 && M32(A_TABLE) == 1 && M32(0x46c7ec);
+    for (int i = 0; i < MAX_FLIPPERS; i++) {
+        int hidden = hidden_flipper(i);
         M32(fvar(i, 8)) = hidden ? 0 : (u32)flip[i & 1].from;
         M32(fvar(i, 12)) = hidden ? 0 : (u32)flip[i & 1].state;
     }
@@ -241,24 +225,60 @@ static void mark_drawn_flippers(void)
         M32(l + M32(fvar(i, 12)) * LAYER_SIZE) = marks;
     }
 }
+static void flipper_sound(void)
+{
+#ifdef ULTRA_PINBALL
+    gcall(F_SOUND, 1, (u32[]){0x2c});
+#else
+    gcall(F_SOUND, 3, (u32[]){3001, 0, 0});
+#endif
+}
 static void turn_flippers(void)
 {
     for (int s = 0; s < 2; s++) {
         u32 t = moment - flip[s].last;
         flip[s].from = flip[s].state;
-        if (M32(A_FROZEN)) continue;
-        if (!flip[s].want) M32(fvar(s, 0x70)) = 0;
+        if (frozen()) continue;
+        if (!flip[s].want) M32(fvar(s, FLIPPER_HELD)) = 0;
         if (t < 100 || flip[s].moved || flip[s].state == (flip[s].want ? 2 : 0)) continue;
         flip[s].moved = 1; /* the game can only draw the next position */
         flip[s].last = t < 130 ? flip[s].last + 100 : moment;
         flip[s].state += flip[s].want ? 1 : -1;
         if (flip[s].want && flip[s].state == 2) {
-            gcall(F_SOUND, 3, (u32[]){3001, 0, 0});
+            flipper_sound();
             flip[s].ring = 1;
         }
     }
 }
 
+#ifdef ULTRA_PINBALL
+/* The game turns the flippers in its main loop. Let it do that with two lowered ones: that only
+ * tells whether they should be raised. */
+static int taken;
+void hook_flippers(void)
+{
+    if (!parts) return;
+    taken = 1;
+    for (int s = 0; s < 2; s++) {
+        int state = (int)M32(fvar(s, 12));
+        if (state != flip[s].drawn) flip[s].state = state; /* set by the game */
+        flip[s].before = state;
+        M32(fvar(s, 12)) = 0;
+    }
+}
+void hook_flippers_done(void)
+{
+    if (!parts || !taken) return;
+    taken = 0;
+    for (int s = 0; s < 2; s++) {
+        u32 held = fvar(s, FLIPPER_HELD);
+        flip[s].want = M32(fvar(s, 12)) != 0;
+        M32(fvar(s, 8)) = M32(fvar(s, 12)) = (u32)flip[s].before;
+        if (flip[s].want && flip[s].before == 2 && flip[s].state == 2 && (i32)M32(held) < 7) M32(held)++;
+    }
+}
+#else
+static u32 paused;
 /* The game's own flipper function only runs as if paused */
 void hook_flippers(void)
 {
@@ -277,14 +297,22 @@ void hook_flippers_done(void)
     M32(A_PAUSED) = paused;
     for (int s = 0; s < 2; s++) {
         flip[s].want = flippers_enabled() && M32(A_PRESSED + 4 * s);
-        u32 held = fvar(s, 0x70), f = M32(0x4617f4 + M32(A_TABLE) * 0x4c);
+        u32 held = fvar(s, FLIPPER_HELD), f = M32(0x4617f4 + M32(A_TABLE) * 0x4c);
         if (flip[s].want && flip[s].before == 2 && flip[s].state == 2 && (i32)M32(held) < 7) M32(held)++;
         if (flip[s].ring && f) gcall(f, 1, (u32[]){(u32)s}); /* the table reacts to a raised flipper */
         flip[s].ring = 0;
     }
 }
+#endif
+static int physics_runs;
 void hook_physics(void)
 {
+#ifdef ULTRA_PINBALL
+    physics_runs = !M32(A_PAUSED);
+    if (!physics_runs) return;
+#else
+    physics_runs = 1;
+#endif
     part = 100 - done;
     if (!parts) return;
     moment += (u32)part;
@@ -297,34 +325,56 @@ void hook_physics(void)
 }
 void hook_physics_done(void)
 {
+    if (!physics_runs) return;
+    physics_runs = 0;
     part = 100, done = 0;
     if (!parts) return;
     for (int s = 0; s < 2; s++) flip[s].from = flip[s].before, flip[s].drawn = flip[s].state, flip[s].moved = 0;
     put_flippers();
     mark_drawn_flippers();
 }
+#ifdef ULTRA_PINBALL
+static int wanted(int s) { return flip[s].want; } /* at the last step */
+static void run_physics(void)
+{
+    cpu_t regs = R;
+    R.esp -= 0x100, R.ebp = R.esp + 0x80, R.esi = 0x46cae0; /* as in the main loop */
+    gcall(F_PHYSICS, 0, NULL);
+    R = regs;
+}
+#else
+static u32 magnet;
+static int wanted(int s) { return M32(A_PRESSED + 4 * (u32)s) != 0; }
+static void run_physics(void)
+{
+    magnet = 0xffffffffu;
+    gcall(F_PHYSICS, 0, NULL);
+    if (M32(A_MAGNET) == 0xffffffffu) M32(A_MAGNET) = magnet;
+}
+#endif
 /* Between two steps: continue up to this percentage of the next one */
 static void physics_until(int percent)
 {
-    u32 was[8][2];
+    u32 was[MAX_FLIPPERS][2];
+#ifdef ULTRA_PINBALL
+    if (M32(A_PAUSED)) return;
+#endif
     for (u32 s = 0; s < 2; s++) {
-        int down = user_key_down(M32(A_FLIPPER_KEYS + 4 * s));
-        flip[s].want = flippers_enabled() && (down != key_seen[s] ? down : M32(A_PRESSED + 4 * s) != 0);
+        int down = flipper_key((int)s);
+        flip[s].want = flippers_enabled() && (down != key_seen[s] ? down : wanted((int)s));
     }
     if (percent > 98) percent = 98; /* the regular call needs something to do */
     if (percent - done < 2) return;
     busy = early = 1;
     part = percent - done;
     moment += (u32)part;
-    for (int i = 0; i < 8; i++) was[i][0] = M32(fvar(i, 8)), was[i][1] = M32(fvar(i, 12));
+    for (int i = 0; i < MAX_FLIPPERS; i++) was[i][0] = M32(fvar(i, 8)), was[i][1] = M32(fvar(i, 12));
     turn_flippers();
     put_flippers();
     for (u32 b = A_BALLS; b < A_BALLS + NBALL * BALL_SIZE; b += BALL_SIZE)
-        for (u32 o = 0x78; M32(b + 0x84) && o <= 0x80; o += 4) if (M32(b + o)) M32(b + o)++; /* counted down by the call */
-    magnet = 0xffffffffu;
-    gcall(F_PHYSICS, 0, NULL);
-    if (M32(A_MAGNET) == 0xffffffffu) M32(A_MAGNET) = magnet;
-    for (int i = 0; i < 8; i++) M32(fvar(i, 8)) = was[i][0], M32(fvar(i, 12)) = was[i][1];
+        for (u32 o = B_COUNTERS; M32(b + B_ON) && o <= B_COUNTERS + 8; o += 4) if (M32(b + o)) M32(b + o)++; /* counted down by the call */
+    run_physics();
+    for (int i = 0; i < MAX_FLIPPERS; i++) M32(fvar(i, 8)) = was[i][0], M32(fvar(i, 12)) = was[i][1];
     mark_drawn_flippers();
     done = percent;
     part = 100;
@@ -342,28 +392,28 @@ static int *rest_of(u32 ball) { return rest[(ball - A_BALLS) / BALL_SIZE % NBALL
 void hook_move_begin(void)
 {
     if (part == 100) { memset(rest, 0, sizeof rest); return; }
-    for (u32 b = A_BALLS; b < A_BALLS + NBALL * BALL_SIZE; b += BALL_SIZE) if (M32(b + 0x84)) M32(b + 0x18) = (u32)(100 - part);
+    for (u32 b = A_BALLS; b < A_BALLS + NBALL * BALL_SIZE; b += BALL_SIZE) if (M32(b + B_ON)) M32(b + B_TIME) = (u32)(100 - part);
 }
 /* A flipper hit gives the ball its whole time back */
-void hook_move_restart(void) { M32(M32(A_BALL) + 0x18) = (u32)(100 - part); }
+void hook_move_restart(void) { M32(M32(A_BALL) + B_TIME) = (u32)(100 - part); }
 /* Way of a ball until the end of this part */
 void hook_move_length(void)
 {
     u32 b = M32(A_BALL);
-    if (part == 100 || M32(b + 0x18) != (u32)(100 - part)) return;
-    for (u32 k = 0; k < 3; k++) M16(b + 0x2e + 2 * k) = (u16)share((i16)M16(b + 2 * k), &rest_of(b)[k], 0);
+    if (part == 100 || M32(b + B_TIME) != (u32)(100 - part)) return;
+    for (u32 k = 0; k < 3; k++) M16(b + B_WAY + 2 * k) = (u16)share((i16)M16(b + 2 * k), &rest_of(b)[k], 0);
 }
 void hook_move_rest(void)
 {
     u32 b = M32(A_BALL);
-    if (part == 100 || M32(b + 0x18) != (u32)(100 - part)) return;
+    if (part == 100 || M32(b + B_TIME) != (u32)(100 - part)) return;
     for (u32 k = 0; k < 3; k++) M16(R.ebp - 8 + 2 * k) = (u16)share((i16)M16(b + 2 * k), &rest_of(b)[k], 1);
 }
 /* The game adds the time of a hit as a percentage of the way, edi is the time before */
 void hook_move_hit(void)
 {
     u32 b = M32(A_BALL);
-    if (part < 100) M32(b + 0x18) = R.edi + ((M32(b + 0x18) - R.edi) * (u32)part + 50) / 100;
+    if (part < 100) M32(b + B_TIME) = R.edi + ((M32(b + B_TIME) - R.edi) * (u32)part + 50) / 100;
 }
 /* On rails a ball moves by a fixed distance per call */
 void hook_move_rail(void)
@@ -373,9 +423,13 @@ void hook_move_rail(void)
 void hook_move_forces(void)
 {
     if (!early) return;
+#ifdef ULTRA_PINBALL
+    R.esi = R.edi = 0; /* gravity */
+#else
     M32(R.ebp - 0xc) = M32(R.ebp - 0x10) = 0; /* gravity */
     magnet = M32(A_MAGNET);
     M32(A_MAGNET) = 0xffffffffu;
+#endif
 }
 
 /* ---- Sprites of the game as textures. Drawn once by the game on two different backgrounds:
@@ -412,8 +466,8 @@ static Sprite *sprite(u32 anim, u32 index, int bitmap)
     u8 *page = GP(page_bits(A_PAGE));
     int off = bitmap ? 100 : 0;
     save(page_bits(A_PAGE), SCR_W * SCR_H);
-    save(0x487378, 0x28);
-    save(0x4a7bb8, 8);
+    save(A_CLIP, 0x28);
+    save(A_PAGES, 8);
     save(M32(A_PAGE), 0x40);
     for (int pass = 0; pass < 2; pass++) {
         memset(page, pass ? 255 : 0, SCR_W * SCR_H);
@@ -422,7 +476,9 @@ static Sprite *sprite(u32 anim, u32 index, int bitmap)
         if (bitmap) {
             u32 b = gcall(F_GET_BITMAP, 2, (u32[]){anim, index});
             if (b) gcall(F_DRAW_BITMAP, 4, (u32[]){b, off, off, 0});
-        } else gcall(F_DRAW_SPRITE, 5, (u32[]){anim, index, 0, 0, 0});
+        } else {
+            gcall(F_DRAW_SPRITE, 5, (u32[]){anim, index, 0, 0, 0});
+        }
         if (!pass) memcpy(first, page, sizeof first);
     }
     int x0 = SCR_W, y0 = SCR_H, x1 = -1, y1 = -1;
@@ -450,10 +506,10 @@ static Sprite *sprite(u32 anim, u32 index, int bitmap)
 /* ---- Flippers: three images each. Between two of them, both are sheared around the fixed end
  * to the angle in between (their sides stay vertical that way) and blended. */
 typedef struct { double x0, y0, x1, y1; } Pose; /* centre line */
-static double angle[8];          /* shown position of each flipper, 0..2 */
+static double angle[MAX_FLIPPERS];          /* shown position of each flipper, 0..2 */
 
 static int flipper_state(int i, int old) { return (i32)M32(A_FLIPPERS + i * FLIPPER_SIZE + (old ? 8 : 12)); }
-static int nflippers(void) { u32 n = M32(A_NFLIPPERS); return n < 8 ? (int)n : 8; }
+static int nflippers(void) { u32 n = M32(A_NFLIPPERS); return n < MAX_FLIPPERS ? (int)n : MAX_FLIPPERS; }
 static Sprite *flipper_sprite(int i, int k) { return sprite(M32(A_FLIPPER_ANIM), (u32)(3 * i + k + 1), 0); }
 
 static int pose(const Sprite *s, Pose *p)
@@ -500,7 +556,7 @@ static int flipper_images(int i, Shear out[2])
     out[1] = t < .5 ? (Shear){b, pb, p, t} : (Shear){a, pa, p, 1 - t};
     return 2;
 }
-static int flipper_shown[8]; /* the game hides one until it is earned */
+static int flipper_shown[MAX_FLIPPERS]; /* the game hides one until it is earned */
 static int flipper_moves(int i) { return flipper_shown[i] && fabs(angle[i] - flipper_state(i, 0)) > .001; }
 
 /* The game takes one step per image. The shown flipper moves at the same speed, but starts
@@ -513,10 +569,10 @@ static void move_flippers(double now)
     int allowed = flippers_enabled();
     for (int i = 0; i < nflippers(); i++) {
         int state = flipper_state(i, 0), old = flipper_state(i, 1), side = i & 1;
-        int down = user_key_down(M32(A_FLIPPER_KEYS + 4 * side));
+        int down = flipper_key(side);
         double goal = state != 1 ? state : old == 0 ? 2 : old == 2 ? 0 : 1;
         if (allowed && down != key_seen[side]) goal = down ? 2 : 0;
-        if (parts) goal = M32(A_FROZEN) ? flip[side].state : flip[side].want ? 2 : 0;
+        if (parts) goal = frozen() ? flip[side].state : flip[side].want ? 2 : 0;
         if (d < 0 || d > 4) angle[i] = goal;
         else if (angle[i] < goal) angle[i] = angle[i] + d > goal ? goal : angle[i] + d;
         else angle[i] = angle[i] - d < goal ? goal : angle[i] - d;
@@ -533,7 +589,7 @@ static u32 plain_step = ~0u;
 typedef struct { double x, y; int on; } Point;
 static Point shadow0[NBALL], shadow1[NBALL]; /* shadows at the last two steps */
 
-static int ball_of(u32 entry) { u32 d = M32(entry) - A_BALLS; return d < NBALL * BALL_SIZE ? (int)(d / BALL_SIZE) : -1; }
+static int ball_of(u32 entry) { u32 d = M32(entry + E_BALL) - A_BALLS; return d < NBALL * BALL_SIZE ? (int)(d / BALL_SIZE) : -1; }
 
 static void build_plain(void)
 {
@@ -555,7 +611,7 @@ static void build_plain(void)
     memset(shadow1, 0, sizeof shadow1);
     for (u32 e = old + list0 * ENTRY; e < old + list1 * ENTRY; e += ENTRY) {
         int b = ball_of(e);
-        if (b >= 0 && (M32(e + 0x20) & 0x80)) shadow1[b] = (Point){(i32)M32(e + 4), (i32)M32(e + 8), 1};
+        if (b >= 0 && (M32(e + E_FLAGS) & FL_SHADOW)) shadow1[b] = (Point){(i32)M32(e + E_X), (i32)M32(e + E_Y), 1};
     }
     memcpy(fb, g_fb, sizeof fb);
     save(A_LIST, 0x14);
@@ -565,6 +621,16 @@ static void build_plain(void)
     memcpy(GP(list), GP(old), list0 * ENTRY);
     memcpy(GP(list + list0 * ENTRY), GP(old + list1 * ENTRY), (n - list1) * ENTRY);
     M16(A_COUNT) = (u16)(list0 + n - list1);
+#ifdef ULTRA_PINBALL
+    save(0x46f16c, 0x9c);
+    save(A_BALL, 4);
+    save(A_FLIPPERS, MAX_FLIPPERS * FLIPPER_SIZE);
+    save(A_PAGE, 0x10);
+    if (M32(0x46f16c)) { /* the marker drawn after the list: once more as it is */
+        M32(0x46f178) = (M32(0x46f178) + 11) % 12;
+        M32(0x46f17c) = 9;
+    }
+#endif
     gcall(F_DRAW_LIST, 0, NULL);
     memcpy(plain, g_fb, sizeof plain);
     restore();
@@ -622,6 +688,9 @@ static void project(int i, const double p[3], double *x, double *y, double *size
     *size = (2 * r + (r >> 1)) * s / v[1];
     *x = v[0] * s / v[1] + (i16)M16(A_VIEW_SHIFT + 2) - *size / 2;
     *y = (i16)M16(A_VIEW_SHIFT + 4) - v[2] * s / v[1] - *size / 2;
+#ifdef ULTRA_PINBALL
+    *x -= 1, *y -= 1; /* the bitmap has a border */
+#endif
     if (*x < 0) *x = 0;
     *size = *size < 14 ? 14 : *size > 20 ? 20 : *size;
 }
@@ -650,7 +719,15 @@ static void draw_between(double f, double passed)
     /* the game lists the balls and what covers them */
     save(A_LIST, 0x14);
     save(list, 150 * ENTRY);
+#ifdef ULTRA_PINBALL
+    save(A_BALLS, NBALL * BALL_SIZE);
+    save(A_BALL, 4);
+    save(0x46cac0, 0x30);
+    save(0x46f16c, 0x9c);
+    save(A_PAGE, 0x10);
+#else
     save(0x4686a0, A_BALLS + NBALL * BALL_SIZE - 0x4686a0);
+#endif
     save(A_LAYERS, layers() * LAYER_SIZE);
     save(A_VIEW, 0x80);
     for (u32 i = 0; i < layers(); i++) {
@@ -675,14 +752,14 @@ static void draw_between(double f, double passed)
 #define E32(e, o) (*(mu32 *)(entries + (e) * ENTRY + (o))).v
     nitem = 0;
     for (u32 e = 0; e < count; e++) {
-        int b = (int)((E32(e, 0) - A_BALLS) / BALL_SIZE);
-        if (b < 0 || b >= NBALL || !E32(e, 0x14)) continue;
-        double x = (i32)E32(e, 4), y = (i32)E32(e, 8), w = E32(e, 0xc), h = E32(e, 0x10);
-        if (E32(e, 0x20) & 0x80) {
+        int b = (int)((E32(e, E_BALL) - A_BALLS) / BALL_SIZE);
+        if (b < 0 || b >= NBALL || !E32(e, E_BITMAP)) continue;
+        double x = (i32)E32(e, E_X), y = (i32)E32(e, E_Y), w = E32(e, E_W), h = E32(e, E_H);
+        if (E32(e, E_FLAGS) & FL_SHADOW) {
             if (moves(b) && shadow0[b].on && shadow1[b].on && hypot(shadow1[b].x - shadow0[b].x, shadow1[b].y - shadow0[b].y) < 80)
                 x = lerp(shadow0[b].x, shadow1[b].x, f), y = lerp(shadow0[b].y, shadow1[b].y, f);
             if (parts) follow(&shadow_way[b], &x, &y, ball[b].x, ball[b].y, passed);
-            add_sprite(SHADOW, sprite(E32(e, 0x14), E32(e, 0x1c), 1), x, y, 1, (SDL_FRect){0}, 0);
+            add_sprite(SHADOW, sprite(E32(e, E_BITMAP), E32(e, E_SIZE), 1), x, y, 1, (SDL_FRect){0}, 0);
         } else {
             w = h = ball[b].size;
             x = ball[b].x, y = ball[b].y;
@@ -695,19 +772,20 @@ static void draw_between(double f, double passed)
     for (int i = 0; i < nflippers(); i++) if (flipper_moves(i)) add_flipper(i, (SDL_FRect){0}, 0);
     u32 fanim = M32(A_FLIPPER_ANIM), nf = (u32)nflippers();
     for (u32 e = 0; e < count; e++) {
-        int b = (int)((E32(e, 0) - A_BALLS) / BALL_SIZE);
-        u32 index = E32(e, 0x1c), fl = E32(e, 0x20), an = E32(e, 0x18);
-        if (b < 0 || b >= NBALL || !ball[b].seen || (fl & 0x80)) continue;
-        if (E32(e, 0x14)) {
-            add_sprite(SPRITE, sprite(E32(e, 0x14), index, 1), ball[b].x, ball[b].y, ball[b].size / (20 - (int)index), (SDL_FRect){0}, 0);
+        int b = (int)((E32(e, E_BALL) - A_BALLS) / BALL_SIZE);
+        u32 index = E32(e, E_INDEX), fl = E32(e, E_FLAGS), an = E32(e, E_ANIM);
+        if (b < 0 || b >= NBALL || !ball[b].seen || (fl & FL_SHADOW)) continue;
+        if (E32(e, E_BITMAP)) {
+            u32 z = E32(e, E_SIZE);
+            add_sprite(SPRITE, sprite(E32(e, E_BITMAP), z, 1), ball[b].x, ball[b].y, ball[b].size / (20 - (int)z), (SDL_FRect){0}, 0);
         } else if (an == fanim && index - 1 < 3 * nf) { if (flipper_shown[(index - 1) / 3]) add_flipper((int)(index - 1) / 3, ball[b].area, 1); }
-        else if (an) add_sprite(SPRITE, sprite(an, index, 0), fl & 0x40 ? (i32)E32(e, 4) : 0, fl & 0x40 ? (i32)E32(e, 8) : 0, 1, ball[b].area, 1);
+        else if (E32(e, E_USED)) add_sprite(SPRITE, sprite(an, index, 0), fl & FL_PLACED ? (i32)E32(e, E_X) : 0, fl & FL_PLACED ? (i32)E32(e, E_Y) : 0, 1, ball[b].area, 1);
     }
     /* whatever the game draws after the balls */
     for (u32 e = old + list1 * ENTRY; e < old + n * ENTRY; e += ENTRY) {
-        u32 an = M32(e + 0x18), index = M32(e + 0x1c), fl = M32(e + 0x20);
-        if (!an || (fl & 0x92)) continue;
-        double x = fl & 0x40 ? (i32)M32(e + 4) : 0, y = fl & 0x40 ? (i32)M32(e + 8) : 0; /* otherwise at its own place */
+        u32 an = M32(e + E_ANIM), index = M32(e + E_INDEX), fl = M32(e + E_FLAGS);
+        if (!M32(e + E_USED) || (fl & FL_SKIP)) continue;
+        double x = fl & FL_PLACED ? (i32)M32(e + E_X) : 0, y = fl & FL_PLACED ? (i32)M32(e + E_Y) : 0; /* otherwise at its own place */
         for (int b = 0; b < NBALL; b++) {
             if (!ball[b].seen) continue;
             if (an == fanim && index - 1 < 3 * nf) { if (flipper_shown[(index - 1) / 3]) add_flipper((int)(index - 1) / 3, ball[b].area, 1); }
@@ -872,20 +950,30 @@ void enh_panel(u32 *out)
     static u8 solid[PANEL_H][SCR_W];
     u32 bits = page_bits(A_BACK);
     const u32 *pal = bits ? gdi_colors(page_bits(A_PAGE)) : NULL;
+#ifdef ULTRA_PINBALL
+    (void)bits, (void)stone;
+#endif
     int count = 0;
     memset(out, 0, SCR_W * PANEL_H * 4);
     if (!pal) return;
     for (int y = 0; y < PANEL_H; y++)
         for (int x = 0; x < SCR_W; x++) {
             u32 i = (u32)(y + PANEL_Y) * SCR_W + x;
+            #ifdef ULTRA_PINBALL /* the panel is black, unlit parts of the digits are dark */
+            u32 c = g_fb[i];
+            count += solid[y][x] = (c & 255) + (c >> 8 & 255) + (c >> 16 & 255) > 150;
+#else
             count += solid[y][x] = x >= 4 && x < SCR_W - 4 && y < PANEL_H - 3 && g_fb[i] != pal[M8(bits + i)];
+#endif
         }
     if (count > SCR_W * PANEL_H / 2) return; /* panel is just being replaced */
+#ifndef ULTRA_PINBALL
     for (int y = 0; y < PANEL_H; y++)
         for (int x = 0; x < SCR_W; x++) {
             u32 i = (u32)(y + PANEL_Y) * SCR_W + x;
             if (solid[y][x] && stone(g_fb[i], pal[M8(bits + i)])) solid[y][x] = 0; /* the outline below replaces it */
         }
+#endif
     for (int y = 0; y < PANEL_H; y++)
         for (int x = 0; x < SCR_W; x++) {
             if (solid[y][x]) { out[y * SCR_W + x] = 0xff000000 | g_fb[(y + PANEL_Y) * SCR_W + x]; continue; }

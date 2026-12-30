@@ -241,6 +241,32 @@ static u32 hit(int x, int y) /* also 0 over disabled windows */
     }
     return win[o - 1].h;
 }
+static struct { u32 h, id, period, next; } timer[8];
+HLE(SetTimer) /* callbacks are not used */
+{
+    int k = -1;
+    for (int i = 7; i >= 0; i--) if (!timer[i].h || (timer[i].h == ARG(0) && timer[i].id == ARG(1))) k = i;
+    if (k < 0) RET(4, 0);
+    timer[k].h = ARG(0), timer[k].id = ARG(1), timer[k].period = ARG(2) < 10 ? 10 : ARG(2);
+    timer[k].next = ticks() + timer[k].period;
+    RET(4, 1);
+}
+HLE(KillTimer)
+{
+    for (int i = 0; i < 8; i++) if (timer[i].h == ARG(0) && timer[i].id == ARG(1)) timer[i].h = 0;
+    RET(2, 1);
+}
+static int next_timer(Msg *o, int remove)
+{
+    for (int i = 0; i < 8; i++) {
+        if (!timer[i].h || (i32)(ticks() - timer[i].next) < 0) continue;
+        if (!W(timer[i].h)) { timer[i].h = 0; continue; }
+        if (remove) timer[i].next = ticks() + timer[i].period;
+        *o = (Msg){timer[i].h, 0x113, timer[i].id, 0, ticks(), mx, my};
+        return 1;
+    }
+    return 0;
+}
 static int get_msg(Msg *o, int remove)
 {
     if (cursor_check) {
@@ -271,7 +297,7 @@ static int get_msg(Msg *o, int remove)
         *o = (Msg){0, 0x12, quit_code, 0, ticks(), mx, my};
         return 1;
     }
-    return next_paint(o, remove);
+    return next_paint(o, remove) || next_timer(o, remove);
 }
 static void put_msg(u32 p, const Msg *m)
 {
@@ -926,7 +952,7 @@ HLE(LoadAcceleratorsA) { RET(2, 0); }
 /* ---------------------------------------------------------------- Miscellaneous */
 HLE(MessageBoxA)
 {
-    const char *t = ARG(1) ? GSTR(ARG(1)) : "", *c = ARG(2) ? GSTR(ARG(2)) : "Creep Night";
+    const char *t = ARG(1) ? GSTR(ARG(1)) : "", *c = ARG(2) ? GSTR(ARG(2)) : GAME_TITLE;
     rt_log("MessageBox [%s] %s", c, t);
     if (!getenv("CN_SCRIPT")) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, c, t, g_win);
     u32 k = ARG(3) & 15;

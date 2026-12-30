@@ -146,7 +146,11 @@ void overlay_help(void)
     add(0, 0, 0, "Keyboard");
     add(2, 0, 0, "Left / right flipper        Ctrl / Shift");
     add(2, 0, 0, "Plunger                     Down arrow (hold)");
+#ifdef ULTRA_PINBALL
+    add(2, 0, 0, "Nudge                       Space");
+#else
     add(2, 0, 0, "Nudge left/center/right     Z / Space / slash");
+#endif
     add(2, 0, 0, "Menu                        F10");
     add(2, 0, 0, "Fullscreen                  F11 or Alt+Enter");
     add(0, 0, 0, "Gamepad / Steam Deck");
@@ -223,7 +227,7 @@ void overlay_toggle(void)
     add(1, 9001, 0, "Fullscreen / window");
     add(1, 9003, 0, "Display options");
     add(1, 9002, 0, "Show controls");
-    int r = modal("Creep Night - Menu");
+    int r = modal(GAME_TITLE " - Menu");
     if (r == 9001) video_toggle_fullscreen();
     else if (r == 9002) overlay_help();
     else if (r == 9003) overlay_display();

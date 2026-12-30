@@ -1,11 +1,11 @@
-# Creep Night – native port by static recompilation
+# Creep Night and 3-D Ultra Pinball – native ports by static recompilation
 
-Makes **3-D Ultra Pinball: Creep Night** (Sierra/Dynamix, 1996) playable natively on
-current Windows and Linux (including the Steam Deck), without Wine or an emulator. A macOS
-build is available but **experimental and untested**.
+Makes **3-D Ultra Pinball: Creep Night** (Sierra/Dynamix, 1996) and its predecessor
+**3-D Ultra Pinball** playable natively on current Windows and Linux (including the Steam
+Deck), without Wine or an emulator. A macOS build is available but **experimental and untested**.
 
-**This project contains no part of the game.** It only contains the recompiler and its own
-runtime. You need your own copy of the game.
+**This project contains no part of the games.** It only contains the recompiler and its own
+runtime. You need your own copy of each game.
 
 ## Building
 
@@ -15,12 +15,26 @@ You need Python 3.8+, about 1 GB of disk space and, for the first build, interne
     python3 build.py CD.iso --target macos       # another system: windows, linux, macos, all
     python3 build.py CD.iso --soundfont none     # without music
 
-Instead of an image (`.iso`, `.bin`) you can pass the folder of an installation. Only
-`PINBALL2.EXE` version 1.0 is supported; the script verifies its checksum.
+Instead of an image (`.iso`, `.bin`) you can pass the folder of an installation. The script
+recognizes the game by the SHA-256 checksum of its program and accepts only these two files:
 
-The result is `dist/windows/creepnight.exe`, `dist/linux/creepnight` or
-`dist/macos/creepnight`. Any supported system can build for all three. Keep the whole folder
-together; you can move it anywhere. **`dist/`, `game/`, `generated/` and `build/` contain
+| Game | Program | Result |
+|---|---|---|
+| Creep Night | `PINBALL2.EXE` (1.0, English) | `dist/<system>/creepnight` |
+| 3-D Ultra Pinball | `PINBALL.EXE` (English) | `dist/ultrapinball/<system>/ultrapinball` |
+
+    58385331077c0f3949e5b6320a8079e15af02d95002ab3dd4670c96e6ff9af54  PINBALL2.EXE
+    4e675a78ba3aa5dc11d5f85f494e4beaefc7f2ea7b85f5f0ab9dc6264946696b  PINBALL.EXE
+
+Both are the English versions. We do not know whether German or other localized versions with
+different programs exist. If yours has another checksum, the build stops: the port relies on
+fixed addresses in the program, so another version needs its own support. To check your file, use
+`sha256sum PINBALL.EXE` on Linux, `shasum -a 256 PINBALL.EXE` on macOS or
+`Get-FileHash PINBALL.EXE` in PowerShell.
+
+`<system>` is `windows` (where the program ends in `.exe`), `linux` or `macos`. Any supported
+system can build for all three. Both games can be built side by side. Keep the whole folder
+together; you can move it anywhere. **`dist/`, `game*/`, `generated*/` and `build/` contain
 original game content or code derived from it. Do not redistribute them.**
 
 ### Downloads
@@ -42,8 +56,8 @@ already built the same targets.
 
 ### Steam Deck
 
-Build in desktop mode or copy `dist/linux`, then use *Add a Game → Add a Non-Steam Game* in
-Steam and select `creepnight`. Do not enable Proton.
+Build in desktop mode or copy the `linux` folder from `dist/`, then use *Add a Game → Add a
+Non-Steam Game* in Steam and select `creepnight` or `ultrapinball`. Do not enable Proton.
 
 ### macOS (experimental)
 
@@ -53,7 +67,7 @@ Apple silicon and Intel Macs with macOS 11 or newer.
     python3 build.py CD.iso
     dist/macos/creepnight
 
-If you built it on another system and copied `dist/macos` over, macOS may refuse to start it.
+The paths here are those of Creep Night. If you built it on another system and copied `dist/macos` over, macOS may refuse to start it.
 Run this once in the copied folder:
 
     chmod +x creepnight
@@ -73,11 +87,12 @@ the keys in the game or turn off the shortcuts in the system settings.
 | Menu | F10 | Start |
 | Fullscreen | F11, Alt+Enter | in the menu |
 
-Keys can be changed in the game under *Preferences → Controls*; the gamepad follows.
+Keys can be changed in the preferences of the game; the gamepad follows. The table shows the keys
+of Creep Night; 3-D Ultra Pinball lists its own under *F10*.
 
 ## Display options
 
-All of these are off by default. Change them with *F10 → Display options* or in `PORT.INI`.
+Both games have the same options. All of them are off by default. Change them with *F10 → Display options* or in `PORT.INI`.
 
 - **Frame rate** (`FrameRate`): `0` = original (40 fps), `-1` = unlimited, any other number from
   40 = cap in fps. The game still calculates 40 steps per second, so physics and speed stay the
@@ -100,15 +115,17 @@ All of these are off by default. Change them with *F10 → Display options* or i
 
 `--window`, `--fullscreen`, or a data folder as an argument. Saved games, high scores,
 settings and `log.txt` are stored in `%APPDATA%\CreepNight` on Windows,
-`~/.local/share/CreepNight` on Linux and `~/Library/Application Support/CreepNight` on macOS. `PORT.INI` in that folder has a `[Port]` section with
-`Fullscreen=0/1`, `Smooth=0/1` and the display options above. High scores are saved right after they are entered.
+`~/.local/share/CreepNight` on Linux and `~/Library/Application Support/CreepNight` on macOS;
+for 3-D Ultra Pinball the folder is called `UltraPinball`. `PORT.INI` in that folder has a
+`[Port]` section with `Fullscreen=0/1`, `Smooth=0/1` and the display options above. High scores are saved right after they are entered.
 
 ## How it works
 
 1. `recomp/recomp.py` finds all functions of the EXE with the help of its relocation table
    and translates each x86 instruction to C (`generated/`).
-2. `runtime/` replaces the parts of Win32, GDI, DirectSound and MCI that the game uses with
-   SDL2, a MIDI synthesizer (TinySoundFont) and a Cinepak decoder.
+2. `runtime/` replaces the parts of Win32, GDI, DirectSound, MCI and the HMI sound library that
+   the games use with SDL2, a MIDI synthesizer (TinySoundFont) and decoders for Cinepak and
+   Indeo 3. `runtime/game.h` holds what differs between the games.
 3. `build.py` downloads Zig (used as the C compiler) and SDL2 and builds everything.
 
 `recomp/selftest.py` compares the translated instructions with a CPU emulator. It needs the
@@ -119,6 +136,8 @@ Python packages `unicorn`, `capstone` and `pefile`:
 
 SDL2 (zlib), TinySoundFont/TinyMidiLoader (MIT/zlib), font8x8 (public domain), and
 GeneralUser GS by S. Christian Collins (its own free licence, downloaded during the build).
+The Indeo 3 decoder is written from the public description of the format; the numbers in its
+difference tables were taken from FFmpeg (`indeo3data.h`).
 
 ## AI disclosure
 
@@ -129,7 +148,7 @@ Code, directed and play-tested by a human. Expect bugs, and please report them.
 ## Licence
 
 The code of this project is released under the [MIT License](LICENSE), copyright Glowing0rb.
-Files in `third_party/` keep their own licences. The licence covers neither the original game
-nor code or programs generated from it.
+Files in `third_party/` keep their own licences. The licence covers neither the original games
+nor code or programs generated from them.
 
 *3-D Ultra Pinball* is a trademark of its owners. This project is not affiliated with them.

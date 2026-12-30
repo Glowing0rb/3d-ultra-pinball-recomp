@@ -26,6 +26,8 @@ static tsf *synth;
 static tml_message *song, *cur;
 static double song_ms;
 static int song_on;
+static tml_message *song_again; /* where a song starts over, NULL = plays once */
+static double song_from, song_to;
 static float song_vol = 1;
 
 static void gains(SB *s)
@@ -51,7 +53,10 @@ static void midi_render(float *o, int n)
                 case TML_CONTROL_CHANGE: tsf_channel_midi_control(synth, cur->channel, cur->control, cur->control_value); break;
                 }
             }
-            if (!cur) song_on = 0;
+            if (song_again && song_ms >= song_to) {
+                tsf_note_off_all(synth);
+                cur = song_again, song_ms = song_from;
+            } else if (!cur && !song_again) song_on = 0;
         }
         tsf_render_float(synth, b, k, 0);
         for (int i = 0; i < 2 * k; i++) o[i] += b[i] * song_vol;
@@ -101,6 +106,7 @@ static void SDLCALL mix(void *u, Uint8 *out, int len)
             f[2 * k + 1] += v->pcm[p * v->ch + v->ch - 1] / 32768.f;
             v->pos += (double)v->rate / RATE;
         }
+    sos_mix(f, n, RATE);
     if (synth) midi_render(f, n);
     i16 *o = (i16 *)out;
     for (int i = 0; i < 2 * n; i++) {
@@ -133,6 +139,8 @@ void audio_shutdown(void) { if (dev) SDL_CloseAudioDevice(dev); dev = 0; }
 void audio_pause(int on) { if (dev && !getenv("CN_SCRIPT")) SDL_PauseAudioDevice(dev, on); }
 #define LOCK() SDL_LockAudioDevice(dev)
 #define UNLOCK() SDL_UnlockAudioDevice(dev)
+void audio_lock(void) { LOCK(); }
+void audio_unlock(void) { UNLOCK(); }
 void stream_start(pcm_stream *s) { LOCK(); s->pos = 0; s->playing = 1; strm = s; UNLOCK(); }
 void stream_stop(void) { LOCK(); strm = NULL; UNLOCK(); }
 
@@ -155,24 +163,126 @@ int midi_open(const char *path)
 }
 void midi_play(void)
 {
-    char v[16];
-    ini_get("PINBALL2.INI", "PINBALL2", "MUSIC_VOLUME", "65", v, sizeof v);
     if (!synth) return;
     LOCK();
     tsf_reset(synth);
     tsf_channel_set_bank_preset(synth, 9, 128, 0);
     cur = song, song_ms = 0, song_on = song != NULL;
+#ifndef ULTRA_PINBALL
+    char v[16];
+    ini_get("PINBALL2.INI", "PINBALL2", "MUSIC_VOLUME", "65", v, sizeof v);
     midi_volume(atoi(v) / 65.f);
+#endif
     UNLOCK();
 }
 void midi_stop(void) { LOCK(); song_on = 0; if (synth) tsf_note_off_all(synth); UNLOCK(); }
 void midi_close(void)
 {
     LOCK();
-    song_on = 0, cur = NULL;
+    song_on = 0, cur = song_again = NULL;
     if (synth) tsf_note_off_all(synth);
     tml_free(song);
     song = NULL;
+    UNLOCK();
+}
+
+/* ---- Songs in the format of HMI: tracks like in a MIDI file, but each note comes with its
+ * length, the time counts in fractions of a second and there are commands for loops */
+typedef struct { tml_message *m; int n, cap; } Events;
+static void put_event(Events *e, double ms, int type, int ch, int a, int b)
+{
+    if (e->n == e->cap) e->m = realloc(e->m, sizeof *e->m * (size_t)(e->cap = e->cap ? 2 * e->cap : 1024));
+    tml_message *m = &e->m[e->n];
+    memset(m, 0, sizeof *m);
+    m->time = (u32)ms, m->type = (u8)type, m->channel = (u8)ch;
+    if (type == TML_PITCH_BEND) m->pitch_bend = (unsigned short)(a | b << 7);
+    else m->key = (char)a, m->velocity = (char)b;
+    m->next = (tml_message *)(size_t)e->n++; /* keeps the order while sorting */
+}
+static int by_time(const void *a, const void *b)
+{
+    const tml_message *x = a, *y = b;
+    if (x->time != y->time) return x->time < y->time ? -1 : 1;
+    int k = (x->type != TML_NOTE_OFF) - (y->type != TML_NOTE_OFF);
+    return k ? k : (size_t)x->next < (size_t)y->next ? -1 : 1;
+}
+static u32 number(const u8 **p, const u8 *e)
+{
+    u32 v = 0;
+    while (*p < e) { v = v << 7 | (**p & 127); if (!(*(*p)++ & 128)) break; }
+    return v;
+}
+#define HMI32(o) ((u32)(s[o] | s[(o) + 1] << 8 | s[(o) + 2] << 16) | (u32)s[(o) + 3] << 24)
+void midi_start(const void *data, u32 n)
+{
+    const u8 *s = data;
+    Events e = {0};
+    midi_close();
+    if (n < 0x172 || memcmp(s, "HMI-MIDISONG", 12)) { rt_log("Song is not in HMI format"); return; }
+    u32 tracks = HMI32(0xe4), table = HMI32(0xe8), rate = s[0xd4] | (u32)s[0xd5] << 8;
+    double from = -1, to = -1;
+    if (tracks > 32 || !rate || table > n || n - table < 4 * tracks) return;
+    for (u32 t = 0; t < tracks; t++) {
+        u32 o = HMI32(table + 4 * t), devices = 0, wanted = 0, state = 0;
+        if (o > n || n - o < 0x100 || HMI32(o + 0x57) > n - o) continue;
+        for (u32 k = 0; k < 8; k++) { /* sound cards this track is meant for */
+            u32 d = s[o + 0x99 + 2 * k] | (u32)s[o + 0x9a + 2 * k] << 8;
+            devices += d != 0, wanted += d == 0xA000 || d == 0xA001;
+        }
+        if (devices && !wanted) continue;
+        const u8 *p = s + o + HMI32(o + 0x57), *end = s + n;
+        double ms = 0;
+        while (p + 4 < end) {
+            ms += number(&p, end) * 1000. / rate;
+            if (p + 4 >= end) break;
+            u32 c = *p;
+            if (c == 0xff) {
+                if (p[1] == 0x2f) break;
+                p += 2;
+                u32 k = number(&p, end);
+                p = k < (u32)(end - p) ? p + k : end;
+            } else if (c == 0xf0 || c == 0xf7) {
+                p++;
+                u32 k = number(&p, end);
+                p = k < (u32)(end - p) ? p + k : end;
+            } else if (c == 0xfe) {
+                if (p[1] == 0x14 && from < 0) from = ms;
+                if (p[1] == 0x15) to = ms;
+                if (p[1] == 0x10) p += p[4] + 9;
+                else if (p[1] == 0x12 || p[1] == 0x14) p += 4;
+                else if (p[1] == 0x13) p += 12;
+                else if (p[1] == 0x15) p += 8;
+                else break;
+            } else {
+                if (c & 128) state = c, p++;
+                if (!state) break;
+                int ch = state & 15, a = p[0] & 127, b = p[1] & 127;
+                p += (state >> 4) == 12 || (state >> 4) == 13 ? 1 : 2;
+                switch (state >> 4) {
+                case 9: {
+                    double len = number(&p, end) * 1000. / rate;
+                    if (!b) break;
+                    put_event(&e, ms, TML_NOTE_ON, ch, a, b);
+                    put_event(&e, ms + (len < 1 ? 1 : len), TML_NOTE_OFF, ch, a, 0);
+                    break;
+                }
+                case 11: put_event(&e, ms, TML_CONTROL_CHANGE, ch, a, b); break;
+                case 12: put_event(&e, ms, TML_PROGRAM_CHANGE, ch, a, 0); break;
+                case 14: put_event(&e, ms, TML_PITCH_BEND, ch, a, b); break;
+                }
+            }
+        }
+    }
+    if (!e.n) return;
+    qsort(e.m, (size_t)e.n, sizeof *e.m, by_time);
+    tml_message *again = NULL;
+    for (int i = 0; i < e.n; i++) {
+        e.m[i].next = i + 1 < e.n ? &e.m[i + 1] : NULL;
+        if (!again && from >= 0 && to > from + 100 && e.m[i].time >= (u32)from) again = &e.m[i];
+    }
+    rt_log("Song: %d events, %.1f s, loop from %.1f to %.1f s", e.n, e.m[e.n - 1].time / 1000., from / 1000, to / 1000);
+    LOCK();
+    song = e.m, song_again = again, song_from = from, song_to = to;
     UNLOCK();
 }
 int midi_playing(void) { return song_on; }

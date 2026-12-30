@@ -10,12 +10,17 @@ void pad_init(void)
 {
     for (int i = 0; i < SDL_NumJoysticks(); i++) if (SDL_IsGameController(i)) SDL_GameControllerOpen(i);
 }
-int vk_config(const char *key, int def)
+/* Key set in the game: Creep Night keeps it in its INI file, 3-D Ultra Pinball in memory */
+static int vk_config(const char *key, int def)
 {
+#ifdef ULTRA_PINBALL
+    int r = (int)M32(strstr(key, "NUDGE") ? A_NUDGE_KEY : strstr(key, "PLUNGER") ? A_PLUNGER_KEY : A_FLIPPER_KEYS + 4 * (key[0] == 'R'));
+#else
     char d[16], v[16];
     snprintf(d, sizeof d, "%d", def);
     ini_get("PINBALL2.INI", "PINBALL2", key, d, v, sizeof v);
     int r = atoi(v);
+#endif
     return r > 0 && r < 256 ? r : def;
 }
 /* Remember pressed VKs so that the release matches even if the settings changed */

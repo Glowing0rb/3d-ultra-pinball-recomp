@@ -1,6 +1,7 @@
 /* Shared interfaces of the runtime layer (Win32 subset on SDL2). */
 #pragma once
 #include "cpu.h"
+#include "game.h"
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
 #include <stdio.h>
@@ -16,6 +17,7 @@ u32 call_guest(u32 addr, int n, const u32 *args);
 u32 rt_register(const char *name, void (*fn)(void)); /* returns a pseudo address */
 u32 galloc(u32 size);
 void gfree(u32 addr);
+u32 galloc_size(u32 addr); /* of the block that contains addr, in bytes */
 void rt_log(const char *fmt, ...);
 void rt_exit(int code);
 void rt_fatal(const char *fmt, ...);
@@ -79,12 +81,8 @@ extern int g_nmenu;
 void pad_init(void);
 void pad_event(const SDL_Event *e);
 void pad_update(void);
-int vk_config(const char *key, int def);
 
 /* ---- Optional improvements (enhance.c) */
-#define TABLE_H 414              /* lines of the table without the edge of the status panel */
-#define PANEL_Y 416
-#define PANEL_H (SCR_H - PANEL_Y)
 extern int g_fps, g_vsync, g_wide, g_parts;
 extern u32 g_frames;
 void enh_init(void);
@@ -114,3 +112,14 @@ typedef struct { i16 *pcm; int frames, rate, ch; int playing; double pos; } pcm_
 void stream_start(pcm_stream *s);
 void stream_stop(void);
 void mci_poll(void);
+int indeo3_frame(const u8 *p, u32 n, int w, int h, u32 *out); /* indeo3.c */
+void indeo3_free(void);
+void audio_lock(void);
+void audio_unlock(void);
+void midi_start(const void *hmi, u32 n); /* HMI song from memory */
+
+/* HMI Sound Operating System, the sound library of 3-D Ultra Pinball (sos.c) */
+#define SOS_MODULE 0x0F100000u
+u32 sos_library(const char *name);
+u32 sos_function(const char *name);
+void sos_mix(float *out, int n, int rate);

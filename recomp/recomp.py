@@ -1,6 +1,6 @@
-"""Static recompiler: PINBALL2.EXE (x86-32, Borland C++) -> portable C.
+"""Static recompiler: PINBALL2.EXE or PINBALL.EXE (x86-32, Borland C++) -> portable C.
 
-Usage: recomp.py PINBALL2.EXE output_folder
+Usage: recomp.py program output_folder
 """
 import bisect
 import collections
@@ -35,7 +35,8 @@ COND = {
 
 # Runtime functions called before the instruction at an address (version 1.0, main loop of a game
 # and high score table; see runtime/enhance.c)
-HOOKS = {
+# Hooks per game, chosen by the SHA-256 of its program
+CREEP_NIGHT = {
     0x4025bf: 'hook_step',
     0x402622: 'hook_flippers',
     0x402627: 'hook_flippers_done',
@@ -58,6 +59,40 @@ HOOKS = {
     0x404c71: 'hook_move_forces',
     0x404d15: 'hook_move_rest',
 }
+ULTRA_PINBALL = {
+    0x42f018: 'hook_loop_end',      # loads a table
+    0x427705: 'hook_main_window',
+    0x4271be: 'hook_table_window',
+    0x427b90: 'hook_state',
+    0x427ef0: 'hook_step',
+    0x427fb3: 'hook_flippers',
+    0x4280a0: 'hook_flippers_done',
+    0x4280dc: 'hook_physics',
+    0x42841e: 'hook_physics_done',
+    0x428701: 'hook_balls',
+    0x428706: 'hook_balls_done',
+    0x42881f: 'hook_wait',
+    0x42882a: 'hook_wait_done',
+    0x428bac: 'hook_scores',        # new entry of one of several players
+    0x42811f: 'hook_move_begin',    # physics of the balls
+    0x42c5b0: 'hook_move_length',
+    0x42cc39: 'hook_move_hit',
+    0x428209: 'hook_move_restart',
+    0x435837: 'hook_move_restart',
+    0x4358fc: 'hook_move_restart',
+    0x4366b9: 'hook_move_rail',
+    0x42cf26: 'hook_move_forces',
+    0x42cf9d: 'hook_move_rest',
+}
+# Hooks that change registers
+CHANGES = {0x42cf26}
+# Parts of a function that can also be called on their own: {first address: address behind the end}
+PARTS = {0x4280e9: 0x42841e}        # physics of a step inside the main loop
+GAMES = {
+    '58385331077c0f3949e5b6320a8079e15af02d95002ab3dd4670c96e6ff9af54': CREEP_NIGHT,
+    '4e675a78ba3aa5dc11d5f85f494e4beaefc7f2ea7b85f5f0ab9dc6264946696b': ULTRA_PINBALL,
+}
+HOOKS = {}
 
 
 class Unsupported(Exception):
@@ -615,7 +650,7 @@ def analyse(img, entry):
     todo = [entry]
     while todo:
         a = todo.pop()
-        while a not in f.ins:
+        while a not in f.ins and a != PARTS.get(entry):
             x = img.ins(a)
             if x is None:
                 f.bad.add(a)
@@ -715,9 +750,15 @@ def liveness(f, flagret, flagin, entries):
 
 def main():
     img = Image(sys.argv[1])
+    if img.sha not in GAMES:
+        sys.exit('Unknown version of the program: ' + img.sha)
+    HOOKS.update(GAMES[img.sha])
+    if GAMES[img.sha] is not ULTRA_PINBALL:
+        PARTS.clear()
+        CHANGES.clear()
     out = sys.argv[2]
     os.makedirs(out, exist_ok=True)
-    seeds = {BASE + img.pe.OPTIONAL_HEADER.AddressOfEntryPoint}
+    seeds = {BASE + img.pe.OPTIONAL_HEADER.AddressOfEntryPoint} | set(PARTS)
     for r in img.relocs:
         if not img.code(r) and img.code(img.u32(r)):
             seeds.add(img.u32(r))
@@ -810,6 +851,8 @@ def gen(img, funcs, f, flagret, flagin, unsup):
     def goto(t, live=0):
         if t in f.ins:
             return 'goto L_%x;' % t
+        if t == PARTS.get(f.entry):
+            return '{esp+=4;%sreturn;}' % SAVE
         return '{rt_bad(0x%xu);return;}' % t
 
     prev_end = None
@@ -881,7 +924,7 @@ def gen(img, funcs, f, flagret, flagin, unsup):
             if prev_end is None:
                 s += 'return;'
         if a in HOOKS:
-            s = 'SAVE();' + HOOKS[a] + '();' + s
+            s = 'SAVE();' + HOOKS[a] + '();' + (LOAD if a in CHANGES else '') + s
         o.append(lab + s)
     if prev_end is not None:
         o.append(goto(prev_end))
