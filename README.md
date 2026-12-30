@@ -10,16 +10,22 @@ runtime. You need your own copy of each game.
 
 ## Launcher
 
+Download the package for Windows or Linux from the
+[releases](https://github.com/Glowing0rb/3d-ultra-pinball-recomp/releases/latest), unpack it to a
+folder you can write to and start `launcher`. Windows may warn about an unknown publisher, because
+the program is not signed. From a copy of this repository,
+
     python3 build.py --launcher
 
-builds `dist/launcher/<system>/launcher`. It starts the games, builds them from your original
-files (choose the image or folder, or drop it on the window) and changes the display options of
-all games in one place. Mouse, keyboard and gamepad work everywhere, so it can also be the only
-entry in Steam.
+builds the same program as `dist/launcher/<system>/launcher`.
 
-To build games, the launcher needs the project folder around it and Python 3.9+; it downloads
-the same tools as described below. To only play, copy `dist/` anywhere: the launcher finds the games
-next to it, without Python.
+The launcher starts the games, builds them from your original files (choose the image or folder,
+or drop it on the window) and changes the display options of all games in one place. Mouse,
+keyboard and gamepad work everywhere, so it can also be the only entry in Steam.
+
+To build games, the launcher needs the project folder around it (the package contains it) and
+Python 3.9+; it downloads the same tools as described below. To only play, copy `dist/` anywhere:
+the launcher finds the games next to it, without Python.
 
 ## Building without the launcher
 
