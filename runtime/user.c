@@ -1051,7 +1051,7 @@ static u32 file_dialog(int save)
 {
     u32 p = ARG(0), buf = M32(p + 28), n = M32(p + 32);
     char out[300];
-    if (!overlay_pick_file(save ? "Spiel speichern" : "Spiel laden", ".sav", save, out, sizeof out)) return 0;
+    if (!overlay_pick_file(save ? "Save game" : "Load game", ".sav", save, out, sizeof out)) return 0;
     char full[400];
     snprintf(full, sizeof full, GUEST_DIR "\\%s", out);
     if (strlen(full) >= n) return 0;

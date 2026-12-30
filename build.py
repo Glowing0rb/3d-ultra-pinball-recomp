@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Builds Creep Night natively for Windows and Linux from your own copy of the game.
+"""Builds Creep Night natively for Windows, Linux and macOS from your own copy of the game.
 
-    python3 build.py <ISO, BIN or game folder> [--target linux|windows|all]
+    python3 build.py <ISO, BIN or game folder> [--target linux|windows|macos|all]
 
 Contains no original game data. Needs only Python 3.8+ and, on the first run,
 internet access: compiler (Zig), SDL2, Python modules and a soundfont are downloaded
@@ -30,15 +30,19 @@ ZIG = {
     ("windows", "x86_64"): ("zig-x86_64-windows-0.14.1.zip", "554f5378228923ffd558eac35e21af020c73789d87afeabf4bfd16f2e6feed2c"),
     ("linux", "x86_64"): ("zig-x86_64-linux-0.14.1.tar.xz", "24aeeec8af16c381934a6cd7d95c807a8cb2cf7df9fa40d359aa884195c4716c"),
     ("linux", "aarch64"): ("zig-aarch64-linux-0.14.1.tar.xz", "f7a654acc967864f7a050ddacfaa778c7504a0eca8d2b678839c21eea47c992b"),
+    ("macos", "x86_64"): ("zig-x86_64-macos-0.14.1.tar.xz", "b0f8bdfb9035783db58dd6c19d7dea89892acc3814421853e5752fe4573e5f43"),
+    ("macos", "aarch64"): ("zig-aarch64-macos-0.14.1.tar.xz", "39f3dc5e79c22088ce878edc821dedb4ca5a1cd9f5ef915e9b3cc3053e8faefa"),
 }
 CAPSTONE = {
     ("windows", "x86_64"): ("50/e6/6f06fdb6a9ed32b2f7cd9c036b92d5324112c3ef7080f2c71efc367d40dd/capstone-5.0.9-py3-none-win_amd64.whl", "732cedbbb56d42e723f14d7af6387f1454194a820b4b96b56d1e53f865ef85d0"),
     ("linux", "x86_64"): ("d1/39/17747862222bb062e86b501f1f148d5ff589b77908b080d30f7f085cbfb7/capstone-5.0.9-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", "273fd8d747d2e35c88f91450be51a603ecfaafb00d96d9f315dcb8689c86193e"),
     ("linux", "aarch64"): ("45/d9/dbeadb9fcd461e608ce79b1cb647fed6baa812fa6e1c68b0ba5ef81291af/capstone-5.0.9-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", "41772ad0c71aa5d3e97d541e802593c2e71fb94ac7e20d4202f97ce2a3eb8ed5"),
 }
+CAPSTONE["macos", "x86_64"] = CAPSTONE["macos", "aarch64"] = ("da/f3/43f4dbfc36c7740d512621a9d42b276ac21bb6ca7cb974d4c8a19060d387/capstone-5.0.9-py3-none-macosx_10_9_universal2.whl", "58a874d9a6cb15122135b1385a782e5b54c8a4d9396161b6498465046d2e0442")
 PEFILE = ("54/16/12b82f791c7f50ddec566873d5bdd245baa1491bac11d15ffb98aecc8f8b/pefile-2024.8.26-py3-none-any.whl", "76f8b485dcd3b1bb8166f1128d395fa3d87af26360c2358fb75b80019b957c6f")
 SDL_WIN = ("https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-devel-2.32.10-mingw.zip", "f15cff5fca62ec9381a016ef1d42a95c638cd72d2f226ba5781c76fe43dbd1ac")
 SDL_LINUX = (PYPI + "2b/1c/91fb667c3968b420de5dd76e840259b44b876b6fc84c5889151633fcc06e/pysdl2_dll-2.32.10-py2.py3-none-manylinux_2_28_x86_64.whl", "1e6139e3ce832d95d8376b77f4c9288bef34d6b131f844f2a5fcc8873ce8e6da")
+SDL_MAC = (PYPI + "5e/cb/356315a7a30dff1d6b155d70c5293043fa683c52aae2eda236bab163081f/pysdl2_dll-2.32.10-py2.py3-none-macosx_11_0_universal2.whl", "5ccbd89cd2a032f4ac890606dfe5c33874c0e5e909b2e667438ad7d7fc7fcc5d")
 SF2 = ("https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/684543d5e5efaef08d02be50dcda8d552478fa60/GeneralUser-GS.sf2", "9575028c7a1f589f5770fccc8cff2734566af40cd26ed836944e9a5152688cfe")
 FILES = ["PINBALL2.EXE", "RESOURCE.001", "RESOURCE.MAP", "INTRO1.AVI", "INTRO2.AVI", "FINAL1.AVI", "FINAL2.AVI"]
 
@@ -60,7 +64,11 @@ def fetch(url, sha):
         with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "build.py"}), timeout=60) as r:
             data = r.read()
     except OSError as e:
-        die("Download failed: %s (%s)" % (url, e))
+        # Python from python.org on macOS lacks CA certificates; the hash is checked either way
+        p = subprocess.run(["curl", "-fsSL", url], stdout=subprocess.PIPE) if shutil.which("curl") else None
+        if not p or p.returncode:
+            die("Download failed: %s (%s)" % (url, e))
+        data = p.stdout
     if hashlib.sha256(data).hexdigest() != sha:
         die("Checksum mismatch: " + url)
     with open(path + ".part", "wb") as f:
@@ -195,7 +203,8 @@ def import_game(source, dest):
 def compile_all(zig, target, inc, jobs):
     out = os.path.join(ROOT, "build", target)
     os.makedirs(out, exist_ok=True)
-    triple = {"windows": "x86_64-windows-gnu", "linux": "x86_64-linux-gnu.2.28"}[target]
+    triple = {"windows": "x86_64-windows-gnu", "linux": "x86_64-linux-gnu.2.28",
+              "macos-x86_64": "x86_64-macos.11.0", "macos-aarch64": "aarch64-macos.11.0"}[target]
     flags = ["-target", triple, "-O2", "-fno-sanitize=undefined", "-fno-strict-aliasing", "-w",
              "-I" + inc, "-Iruntime", "-Igenerated"]
     src = [os.path.join(d, f) for d in ("generated", "runtime") for f in sorted(os.listdir(os.path.join(ROOT, d))) if f.endswith(".c")]
@@ -216,6 +225,47 @@ def compile_all(zig, target, inc, jobs):
     return triple, objs, cc
 
 
+def fat_binary(slices, dest):
+    """Joins Mach-O files [(cputype, cpusubtype, path)] into one universal binary."""
+    align = 14
+    head, body = struct.pack(">II", 0xCAFEBABE, len(slices)), b""
+    start = 1 << align
+    for cpu, sub, path in slices:
+        with open(path, "rb") as f:
+            data = f.read()
+        body += b"\0" * (-len(body) % (1 << align))
+        head += struct.pack(">IIIII", cpu, sub, start + len(body), len(data), align)
+        body += data
+    with open(dest, "wb") as f:
+        f.write(head.ljust(start, b"\0") + body)
+
+
+def build_macos(zig, inc, jobs, dist):
+    fw = "SDL2.framework/Versions/A/"
+    lib = os.path.join(ROOT, "build", "macos-libSDL2.dylib")
+    os.makedirs(os.path.dirname(lib), exist_ok=True)
+    with zipfile.ZipFile(fetch(*SDL_MAC)) as z:
+        for n in z.namelist():
+            if n.startswith("sdl2dll/dll/" + fw) and "/Headers/" not in n and not n.endswith("/"):
+                p = os.path.join(dist, *n.split("/")[2:])
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                with open(p, "wb") as f:
+                    f.write(z.read(n))
+        with open(lib, "wb") as f:
+            f.write(z.read("sdl2dll/dll/" + fw + "SDL2"))
+    os.chmod(os.path.join(dist, *fw.split("/"), "SDL2"), 0o755)
+    slices = []
+    for arch, cpu, sub in (("x86_64", 0x01000007, 3), ("aarch64", 0x0100000C, 0)):
+        triple, objs, cc = compile_all(zig, "macos-" + arch, inc, jobs)
+        out = os.path.join(ROOT, "build", "macos-" + arch, "creepnight")
+        cc(["-target", triple, "-s", "-o", out] + objs + [lib, "-Wl,-rpath,@executable_path"])
+        slices.append((cpu, sub, out))
+    prog = os.path.join(dist, "creepnight")
+    fat_binary(slices, prog)
+    os.chmod(prog, 0o755)
+    return prog
+
+
 def build(target, zig, jobs, sf2, game):
     win = unpack(fetch(*SDL_WIN), os.path.join(TOOLS, "sdl2-2.32.10"), 2,
                  lambda p: p.startswith("include/") or p in ("lib/libSDL2.dll.a", "bin/SDL2.dll"))
@@ -223,8 +273,11 @@ def build(target, zig, jobs, sf2, game):
     inc = os.path.join(win, "include", "SDL2")
     dist = os.path.join(ROOT, "dist", target)
     os.makedirs(dist, exist_ok=True)
-    triple, objs, cc = compile_all(zig, target, inc, jobs)
-    if target == "windows":
+    if target != "macos":
+        triple, objs, cc = compile_all(zig, target, inc, jobs)
+    if target == "macos":
+        prog = build_macos(zig, inc, jobs, dist)
+    elif target == "windows":
         with zipfile.ZipFile(fetch(*SDL_WIN)) as z:
             pre = "SDL2-2.32.10/x86_64-w64-mingw32/"
             lib = os.path.join(ROOT, "build", target, "libSDL2.dll.a")
@@ -252,10 +305,11 @@ def main():
     for s in (sys.stdout, sys.stderr):
         if isinstance(s, io.TextIOWrapper):
             s.reconfigure(encoding="utf-8", errors="replace")
-    here = platform.system().lower()
+    here = platform.system().lower().replace("darwin", "macos")
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("source", help="ISO/BIN image of the CD or folder of the installed game")
-    a.add_argument("--target", choices=["linux", "windows", "all"], default=here if here in ("linux", "windows") else "all")
+    a.add_argument("--target", choices=["linux", "windows", "macos", "all"], default=here if here in ("linux", "windows", "macos") else "all",
+                   help="default: this system; macos is experimental")
     a.add_argument("--soundfont", help="your own .sf2 file, 'none' = no music (default: download GeneralUser GS)")
     a.add_argument("--jobs", type=int, default=max(1, min(8, (os.cpu_count() or 2) - 1)))
     o = a.parse_args()
@@ -286,7 +340,7 @@ def main():
     subprocess.run([sys.executable, os.path.join("recomp", "recomp.py"), os.path.join(game, "PINBALL2.EXE"), "generated"],
                    cwd=ROOT, env=env, check=True)
     print("4/4 Compiling")
-    for t in ("windows", "linux") if o.target == "all" else (o.target,):
+    for t in ("windows", "linux", "macos") if o.target == "all" else (o.target,):
         build(t, zig, o.jobs, sf2, game)
 
 

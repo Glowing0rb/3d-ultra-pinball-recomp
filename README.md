@@ -1,7 +1,8 @@
 # Creep Night – native port by static recompilation
 
 Makes **3-D Ultra Pinball: Creep Night** (Sierra/Dynamix, 1996) playable natively on
-current Windows and Linux (including the Steam Deck), without Wine or an emulator.
+current Windows and Linux (including the Steam Deck), without Wine or an emulator. A macOS
+build is available but **experimental and untested**.
 
 **This project contains no part of the game.** It only contains the recompiler and its own
 runtime. You need your own copy of the game.
@@ -11,13 +12,14 @@ runtime. You need your own copy of the game.
 You need Python 3.8+, about 1 GB of disk space and, for the first build, internet access.
 
     python3 build.py /path/to/CD.iso             # for the system you are on
-    python3 build.py CD.iso --target all         # Windows and Linux
+    python3 build.py CD.iso --target macos       # another system: windows, linux, macos, all
     python3 build.py CD.iso --soundfont none     # without music
 
 Instead of an image (`.iso`, `.bin`) you can pass the folder of an installation. Only
 `PINBALL2.EXE` version 1.0 is supported; the script verifies its checksum.
 
-The result is `dist/windows/creepnight.exe` or `dist/linux/creepnight`. Keep the whole folder
+The result is `dist/windows/creepnight.exe`, `dist/linux/creepnight` or
+`dist/macos/creepnight`. Any supported system can build for all three. Keep the whole folder
 together; you can move it anywhere. **`dist/`, `game/`, `generated/` and `build/` contain
 original game content or code derived from it. Do not redistribute them.**
 
@@ -27,10 +29,11 @@ Only `build.py` uses the network. The finished game never does.
 
 | Download | Size | Purpose |
 |---|---|---|
-| Zig 0.14.1 | 47–78 MB | C compiler for both targets |
+| Zig 0.14.1 | 44–78 MB | C compiler for all targets |
 | GeneralUser GS | 31 MB | soundfont for the MIDI music (skipped with `--soundfont`) |
-| SDL2 for Windows | 14 MB | headers for both targets, `SDL2.dll` |
+| SDL2 for Windows | 14 MB | headers for all targets, `SDL2.dll` |
 | SDL2 for Linux | 5 MB | library, only for the Linux target |
+| SDL2 for macOS | 6 MB | framework, only for the macOS target |
 | capstone, pefile | 1–2 MB | disassembler and EXE parser |
 
 Every file is pinned to a version and a SHA-256 hash. Downloads are kept in `toolchain/dl/`.
@@ -41,6 +44,23 @@ already built the same targets.
 
 Build in desktop mode or copy `dist/linux`, then use *Add a Game → Add a Non-Steam Game* in
 Steam and select `creepnight`. Do not enable Proton.
+
+### macOS (experimental)
+
+**Nobody has run this build on a Mac yet.** Reports are welcome. It is a universal binary for
+Apple silicon and Intel Macs with macOS 11 or newer.
+
+    python3 build.py CD.iso
+    dist/macos/creepnight
+
+If you built it on another system and copied `dist/macos` over, macOS may refuse to start it.
+Run this once in the copied folder:
+
+    chmod +x creepnight
+    xattr -dr com.apple.quarantine .
+
+macOS uses some Ctrl + arrow key combinations and F11 itself. If they get in the way, change
+the keys in the game or turn off the shortcuts in the system settings.
 
 ## Controls
 
@@ -58,8 +78,8 @@ Keys can be changed in the game under *Preferences → Controls*; the gamepad fo
 ## Options
 
 `--window`, `--fullscreen`, or a data folder as an argument. Saved games, high scores,
-settings and `log.txt` are stored in `%APPDATA%\CreepNight` on Windows and in
-`~/.local/share/CreepNight` on Linux. `PORT.INI` in that folder has a `[Port]` section with
+settings and `log.txt` are stored in `%APPDATA%\CreepNight` on Windows,
+`~/.local/share/CreepNight` on Linux and `~/Library/Application Support/CreepNight` on macOS. `PORT.INI` in that folder has a `[Port]` section with
 `Fullscreen=0/1` and `Smooth=0/1`. The game writes high scores only when you quit it normally.
 
 ## How it works
