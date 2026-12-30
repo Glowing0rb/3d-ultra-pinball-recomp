@@ -51,10 +51,11 @@ SF2 = ("https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/684543d5e5ef
 class Game:
     sources = ["runtime"]                                    # C files next to the generated ones
 
-    def __init__(self, title, exe, sha, files, program, sub, flags):
+    def __init__(self, title, exe, sha, files, program, sub, flags, folders=()):
         self.title, self.exe, self.sha, self.files, self.program, self.flags = title, exe, sha, files, program, flags
         self.sub = sub                                       # folder below build/ and dist/
         self.data, self.generated = "game-" + sub, "generated-" + sub
+        self.folders = folders                               # copy all archives and videos in them
 
 
 GAMES = [
@@ -68,6 +69,10 @@ GAMES = [
          ["PINBALL3.EXE", "PINBALL3.DAT", "RESOURCE.001", "RESOURCE.MAP", "INTRO1.AVI", "INTRO2.AVI", "FINAL1.AVI", "FINAL2.AVI"] +
          [n + ".DLL" for n in "L0 L1 L4 L5 T0 T2 T3 T4 T5 V0 V1 V2 V3 V4 V5".split()],
          "lostcontinent", "lostcontinent", ["-DLOST_CONTINENT"]),
+    Game("3-D Ultra NASCAR Pinball", "PINBALL.EXE", "62acae55ed42456d83ff55c6cace8ca073b231a039a8ea73f6749abd91574f8e",
+         ["PINBALL.EXE", "NS1.DLL", "NS2.DLL", "NS3.DLL"], "nascar", "nascar", ["-DNASCAR"], ["DATA/", "DATA16/", "AVI/"]),
+    Game("3-D Ultra Pinball: Thrillride", "PINBALL.EXE", "8c344e2d49ffa44669841f007b4d59de4e6c87b8a5216a704666610720d3ed5e",
+         ["PINBALL.EXE", "TBL6A.DLL", "TBL6B.DLL", "TBL6MAIN.DLL"], "thrillride", "thrillride", ["-DTHRILLRIDE"], ["DATA/"]),
 ]
 LAUNCHER = Game("Launcher", "", "", [], "launcher", "launcher", [])
 LAUNCHER.data = LAUNCHER.generated = None
@@ -164,7 +169,13 @@ class Iso:
                 break
         else:
             die("Not a readable CD image: " + path)
-        self.files = {}
+        self.files, self.long = {}, {}                       # long: first sector -> long file name
+        for i in range(17, 32):
+            d = self.read(i, 2048)
+            if d[1:6] != b"CD001" or d[0] == 255:
+                break
+            if d[0] == 2 and d[88:91] in (b"%/@", b"%/C", b"%/E"):   # Joliet
+                self.walk(struct.unpack_from("<I", d, 158)[0], struct.unpack_from("<I", d, 166)[0], "", 0, True)
         self.walk(struct.unpack_from("<I", pvd, 158)[0], struct.unpack_from("<I", pvd, 166)[0], "", 0)
 
     def read(self, lba, n):
@@ -177,7 +188,7 @@ class Iso:
             out.append(self.f.read(2048))
         return b"".join(out)[:n]
 
-    def walk(self, lba, size, prefix, depth):
+    def walk(self, lba, size, prefix, depth, joliet=False):
         d, i = self.read(lba, size), 0
         while i < len(d) and depth < 8:
             n = d[i]
@@ -188,15 +199,20 @@ class Iso:
             name = r[33:33 + r[32]]
             start, length = struct.unpack_from("<I", r, 2)[0], struct.unpack_from("<I", r, 10)[0]
             if name not in (b"\0", b"\1"):
-                path = prefix + name.decode("latin1").split(";")[0].upper()
+                path = prefix + name.decode("utf-16-be" if joliet else "latin1", "replace").split(";")[0].upper()
                 if r[25] & 2:
-                    self.walk(start, length, path + "/", depth + 1)
+                    self.walk(start, length, path + "/", depth + 1, joliet)
+                elif joliet:
+                    self.long[start] = path.split("/")[-1]
                 else:
                     self.files[path] = (start, length)
             i += n
 
     def get(self, name):
         return self.read(*self.files[name])
+
+    def long_name(self, name):
+        return name[:name.rfind("/") + 1] + self.long.get(self.files[name][0], name.split("/")[-1])
 
 
 class Folder:
@@ -210,6 +226,9 @@ class Folder:
     def get(self, name):
         with open(self.files[name], "rb") as f:
             return f.read()
+
+    def long_name(self, name):
+        return name
 
 
 def import_game(source):
@@ -233,6 +252,10 @@ def import_game(source):
         elif not n.endswith(".AVI"):
             die("Missing file: " + n)
     todo.update({n[len(base):]: n for n in src.files if n.startswith(base + "MID/") and n.endswith(".MID")})
+    for n in src.files:
+        if n.startswith(tuple(base + d for d in g.folders)) and n.endswith((".TBV", ".AVI")):
+            # Like the installer of NASCAR Pinball: the graphics with more colours go to the others
+            todo[src.long_name(n)[len(base):].replace("DATA16/", "DATA/")] = n
     # German and French are only placeholders on the CD of Creep Night
     for n, where in (("PINBALL2.INI", "ENGLISH/"), ("OVERRIDE.DAT", "ENGLISH/LARGE/")) if g is GAMES[0] else (("OVERRIDE.DAT", "LARGE/"),) if g is GAMES[2] else ():
         for c in (where + n, base + n):
@@ -355,49 +378,40 @@ def build(target, zig, jobs, sf2, game):
     print("  done:", prog)
 
 
-def main():
-    if sys.version_info < (3, 9):
-        die("Python 3.9 or newer is required")
-    for s in (sys.stdout, sys.stderr):
-        if isinstance(s, io.TextIOWrapper):
-            s.reconfigure(encoding="utf-8", errors="replace")
+def host_system():
     here = platform.system().lower().replace("darwin", "macos")
-    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument("source", nargs="?", help="ISO/BIN image of the CD or folder of the installed game")
-    a.add_argument("--launcher", action="store_true", help="build the launcher instead of a game")
-    a.add_argument("--progress", action="store_true", help=argparse.SUPPRESS)
-    a.add_argument("--target", choices=["linux", "windows", "macos", "all"], default=here if here in ("linux", "windows", "macos") else "all",
-                   help="default: this system; macos is experimental")
-    a.add_argument("--soundfont", help="your own .sf2 file, 'none' = no music (default: download GeneralUser GS)")
-    a.add_argument("--jobs", type=int, default=max(1, min(8, (os.cpu_count() or 2) - 1)))
-    o = a.parse_args()
-    global PROGRESS
-    PROGRESS = o.progress
-    if bool(o.source) == o.launcher:
-        a.error("give either the source of a game or --launcher")
-    if o.source and not os.path.exists(o.source):
-        die("Not found: " + o.source)
     host = (here, {"amd64": "x86_64", "x86_64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}.get(platform.machine().lower()))
     if host not in ZIG:
         die("Building is not supported on this system: %s %s" % host)
+    return host
 
-    if o.source:
-        print("1/4 Game data", flush=True)
-        game = import_game(o.source)
-        print("2/4 Tools", flush=True)
-    zig = os.path.join(unpack(fetch("https://ziglang.org/download/0.14.1/" + ZIG[host][0], ZIG[host][1]),
-                              os.path.join(TOOLS, "zig-0.14.1-%s-%s" % host), 1), "zig.exe" if here == "windows" else "zig")
-    targets = ("windows", "linux", "macos") if o.target == "all" else (o.target,)
-    if o.launcher:
-        for t in targets:
-            build(t, zig, o.jobs, None, LAUNCHER)
-        return
+
+def compiler(host):
+    return os.path.join(unpack(fetch("https://ziglang.org/download/0.14.1/" + ZIG[host][0], ZIG[host][1]),
+                               os.path.join(TOOLS, "zig-0.14.1-%s-%s" % host), 1), "zig.exe" if host[0] == "windows" else "zig")
+
+
+def make_launcher(targets, jobs):
+    zig = compiler(host_system())
+    for t in targets:
+        build(t, zig, jobs, None, LAUNCHER)
+
+
+def make_game(source, targets, soundfont, jobs):
+    """Builds a game from its original files and returns it."""
+    host = host_system()
+    if not os.path.exists(source):
+        die("Not found: " + source)
+    print("1/4 Game data", flush=True)
+    game = import_game(source)
+    print("2/4 Tools", flush=True)
+    zig = compiler(host)
     mods = [unpack(fetch(PYPI + p, s), os.path.join(TOOLS, "py-%s-%s-%s" % ((n,) + host)))
             for n, (p, s) in (("capstone", CAPSTONE[host]), ("pefile", PEFILE))]
-    if o.soundfont == "none":
+    if soundfont == "none":
         sf2 = None
-    elif o.soundfont:
-        sf2 = o.soundfont
+    elif soundfont:
+        sf2 = soundfont
         if not os.path.isfile(sf2):
             die("Not found: " + sf2)
     else:
@@ -409,7 +423,42 @@ def main():
                    cwd=ROOT, env=env, check=True)
     print("4/4 Compiling", flush=True)
     for t in targets:
-        build(t, zig, o.jobs, sf2, game)
+        build(t, zig, jobs, sf2, game)
+    return game
+
+
+def setup_output():
+    if sys.version_info < (3, 9):
+        die("Python 3.9 or newer is required")
+    for s in (sys.stdout, sys.stderr):
+        if isinstance(s, io.TextIOWrapper):
+            s.reconfigure(encoding="utf-8", errors="replace")
+
+
+JOBS = max(1, min(8, (os.cpu_count() or 2) - 1))
+
+
+def main():
+    setup_output()
+    here = platform.system().lower().replace("darwin", "macos")
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    a.add_argument("source", nargs="?", help="ISO/BIN image of the CD or folder of the installed game")
+    a.add_argument("--launcher", action="store_true", help="build the launcher instead of a game")
+    a.add_argument("--progress", action="store_true", help=argparse.SUPPRESS)
+    a.add_argument("--target", choices=["linux", "windows", "macos", "all"], default=here if here in ("linux", "windows", "macos") else "all",
+                   help="default: this system; macos is experimental")
+    a.add_argument("--soundfont", help="your own .sf2 file, 'none' = no music (default: download GeneralUser GS)")
+    a.add_argument("--jobs", type=int, default=JOBS)
+    o = a.parse_args()
+    global PROGRESS
+    PROGRESS = o.progress
+    if bool(o.source) == o.launcher:
+        a.error("give either the source of a game or --launcher")
+    targets = ("windows", "linux", "macos") if o.target == "all" else (o.target,)
+    if o.launcher:
+        make_launcher(targets, o.jobs)
+    else:
+        make_game(o.source, targets, o.soundfont, o.jobs)
 
 
 if __name__ == "__main__":

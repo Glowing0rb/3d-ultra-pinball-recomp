@@ -110,6 +110,8 @@
 #define E_SIZE 0x20u           /* image number of a ball */
 #define E_USED 0x1cu           /* 0: not an animation */
 #define E_FLAGS 0x24u
+#define E_DEPTH 0x14u          /* distance of a ball (i16), 0: in front of everything */
+#define A_DEPTH 0x4426d4u      /* distance of every pixel of the table (i16), from the ZBX file */
 #define FL_SHADOW 0x80
 #define FL_PLACED 0x40           /* drawn at x, y, otherwise at its own place */
 #define FL_SKIP 0x92
@@ -147,6 +149,34 @@
 #define INI_FILE "PINBALL3.INI"
 #define INI_SECTION "PINBALL3"
 
+#elif defined NASCAR || defined THRILLRIDE
+/* ================================================================ NASCAR Pinball and Thrillride: a newer engine (tb.c) */
+#define TB_ENGINE
+#define SCR_W 800
+#define SCR_H 600
+#define TABLE_H 600
+#define GAME_EXE "PINBALL.EXE"
+#ifdef NASCAR
+#define GAME_TITLE "NASCAR Pinball"
+#define GAME_USER_DIR "NascarPinball"
+#define CD_LABEL "NASCARPB"
+#define REG_SETTINGS "Software\\Sierra On-Line\\3D Ultra NASCAR Pinball\\Settings"
+#define GAME_IS_NASCAR 1
+#define A_CONTROLS 0x454ebcu
+#define A_KEY_WANTED 0x451abcu
+#define P_WINDOW 0x50
+#else
+#define GAME_TITLE "Thrillride"
+#define GAME_USER_DIR "Thrillride"
+#define CD_LABEL "THRILLRIDE"
+#define REG_SETTINGS "Software\\Sierra On-Line\\3D Ultra Pinball ThrillRide\\Settings"
+#define GAME_IS_NASCAR 0
+#define A_CONTROLS 0x48aa64u
+#define A_KEY_WANTED 0x478360u
+#define P_WINDOW 0x60
+#endif
+#define INI_FILE "PINBALL.INI"
+#define INI_SECTION "PINBALL"
 #else
 /* ================================================================ Creep Night */
 #define GAME_TITLE "Creep Night"
@@ -224,4 +254,11 @@
 #define FLIPPER_RAISED M32(0x4617f4u + M32(A_TABLE) * 0x4c) /* function of the table */
 #define INI_FILE "PINBALL2.INI"
 #define INI_SECTION "PINBALL2"
+#endif
+#ifndef SCR_W
+#define SCR_W 640
+#define SCR_H 480
+#endif
+#if !defined ULTRA_PINBALL && !defined LOST_CONTINENT && !defined TB_ENGINE
+#define CREEP_NIGHT
 #endif

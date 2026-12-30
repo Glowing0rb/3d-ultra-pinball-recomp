@@ -203,6 +203,9 @@ int main(int argc, char **argv)
         if (!exists(g_data_dir, GAME_EXE) && exists("game", GAME_EXE)) strcpy(g_data_dir, "game");
     }
     snprintf(g_sf2_path, sizeof g_sf2_path, "%ssoundfont.sf2", base ? base : "./");
+    FILE *sf = fopen(g_sf2_path, "rb");
+    if (sf) fclose(sf);
+    else snprintf(g_sf2_path, sizeof g_sf2_path, "%s../../soundfont.sf2", base ? base : "./"); /* shared, see bundle.py */
     if (getenv("CN_SF2")) snprintf(g_sf2_path, sizeof g_sf2_path, "%s", getenv("CN_SF2"));
     const char *u = getenv("CN_USER");
     char *pref = u ? NULL : SDL_GetPrefPath("", GAME_USER_DIR);

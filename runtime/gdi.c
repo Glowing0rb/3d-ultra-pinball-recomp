@@ -7,7 +7,7 @@ enum { O_FREE, O_DC, O_BMP, O_PAL, O_BRUSH };
 typedef struct {
     int type;
     u32 hwnd, bmp, pal;               /* DC */
-    u32 bits; int w, h, topdown, bpp; /* bitmap */
+    u32 bits; int w, h, topdown, bpp, pitch, foreign; /* bitmap; foreign: memory of a surface */
     u32 tab[256];                     /* colour table / palette (0xRRGGBB) */
     u32 color, fg, bg;
 } Obj;
@@ -68,7 +68,7 @@ HLE(CreateSolidBrush) { u32 h = newobj(O_BRUSH); if (h) O(h, 0)->color = bgr(ARG
 HLE(DeleteObject)
 {
     Obj *o = O(ARG(0), 0);
-    if (o && ARG(0) >= H0 + 8) { if (o->type == O_BMP) gfree(o->bits); o->type = 0; }
+    if (o && ARG(0) >= H0 + 8) { if (o->type == O_BMP && !o->foreign) gfree(o->bits); o->type = 0; }
     RET(1, 1);
 }
 HLE(CreateCompatibleDC) { u32 h = newobj(O_DC); if (h) O(h, 0)->pal = defpal(); RET(1, h); }
@@ -78,12 +78,18 @@ HLE(CreateDIBSection)
 {
     u32 bi = ARG(1), pb = ARG(3);
     int w = (i32)M32(bi + 4), h = (i32)M32(bi + 8), bpp = M16(bi + 14);
-    if (bpp != 8 || w <= 0 || !h) { rt_log("CreateDIBSection %dx%dx%d", w, h, bpp); RET(6, 0); }
+    if ((bpp != 8 && bpp != 16) || w <= 0 || !h) { rt_log("CreateDIBSection %dx%dx%d", w, h, bpp); RET(6, 0); }
     u32 hb = newobj(O_BMP);
     Obj *o = O(hb, 0);
     if (!o) RET(6, 0);
     o->w = w, o->h = abs(h), o->topdown = h < 0, o->bpp = bpp;
-    o->bits = galloc(((w + 3) & ~3) * o->h);
+    o->pitch = (w * bpp / 8 + 3) & ~3;
+    o->bits = galloc((u32)(o->pitch * o->h));
+    if (bpp == 16) { /* 5-5-5 unless the masks say something else */
+        o->color = M32(bi + 16) == 3 && M32(bi + 44) == 0x07e0;
+        if (pb) M32(pb) = o->bits;
+        RET(6, hb);
+    }
     if (ARG(2) == 0) for (int i = 0; i < 256; i++) o->tab[i] = M32(bi + 40 + 4 * i) & 0xffffff;
     else memcpy(o->tab, obj[defpal() - H0].tab, sizeof o->tab);
     if (pb) M32(pb) = o->bits;
@@ -133,6 +139,9 @@ HLE(RealizePalette)
     Obj *d = O(ARG(0), O_DC), *p = d ? O(d->pal, O_PAL) : NULL;
     defpal();
     if (p && d->pal != H0 + 1) memcpy(syspal + 10, p->tab + 10, 236 * 4);
+#ifdef TB_ENGINE
+    dd_palette_changed();
+#endif
     RET(1, 0);
 }
 HLE(GetSystemPaletteEntries)
@@ -166,6 +175,12 @@ void gdi_text(u32 dc, int x, int y, const char *s, int caret, int sel, int w, in
         }
 }
 
+static u32 pixel(const Obj *b, const u8 *line, int x)
+{
+    if (b->bpp == 8) return b->tab[line[x]];
+    u32 c = ((const u16 *)line)[x];
+    return b->color ? rgb565(c) : rgb565((c & 0x7fe0) << 1 | (c >> 4 & 0x20) | (c & 31));
+}
 static int blit(u32 hd, int dx, int dy, int dw, int dh, u32 hs, int sx, int sy, int sw, int sh, u32 rop)
 {
     Obj *d = O(hd, O_DC), *s = O(hs, O_DC), *sb = s ? O(s->bmp, O_BMP) : NULL;
@@ -181,7 +196,7 @@ static int blit(u32 hd, int dx, int dy, int dw, int dh, u32 hs, int sx, int sy, 
     if (rop != 0x00CC0020 || !sb) {
         if (rop != 0x42 && rop != 0xFF0062) return 0;
     }
-    int spitch = sb ? (sb->w + 3) & ~3 : 0;
+    int spitch = sb ? sb->pitch : 0;
     for (int y = 0; y < dh; y++) {
         int Y = dy + y + oy;
         if (Y < 0 || Y >= H) continue;
@@ -199,9 +214,15 @@ static int blit(u32 hd, int dx, int dy, int dw, int dh, u32 hs, int sx, int sy, 
                 if (u < 0 || u >= sb->w) continue;
             }
             if (own) {
-                if (own[Y * SCR_W + X] == id) g_fb[Y * SCR_W + X] = sb ? sb->tab[sp[u]] : rop == 0x42 ? 0 : 0xffffff;
-            } else
-                M8(db->bits + (db->topdown ? Y : db->h - 1 - Y) * ((db->w + 3) & ~3) + X) = sb ? sp[u] : rop == 0x42 ? 0 : 255;
+                if (own[Y * SCR_W + X] == id) g_fb[Y * SCR_W + X] = sb ? pixel(sb, sp, u) : rop == 0x42 ? 0 : 0xffffff;
+                continue;
+            }
+            u32 line = db->bits + (db->topdown ? Y : db->h - 1 - Y) * db->pitch;
+            if (db->bpp == 16) {
+                u32 c = sb ? pixel(sb, sp, u) : rop == 0x42 ? 0 : 0xffffff;
+                M16(line + 2 * X) = sb && sb->bpp == 16 && sb->color == db->color ? ((const u16 *)sp)[u]
+                    : db->color ? (c >> 19 & 31) << 11 | (c >> 10 & 63) << 5 | (c >> 3 & 31) : (c >> 19 & 31) << 10 | (c >> 11 & 31) << 5 | (c >> 3 & 31);
+            } else if (!sb || sb->bpp == 8) M8(line + X) = sb ? sp[u] : rop == 0x42 ? 0 : 255;
         }
     }
     return 1;
@@ -216,3 +237,41 @@ HLE(StretchBlt)
     int r = blit(ARG(0), ARG(1), ARG(2), ARG(3), ARG(4), ARG(5), ARG(6), ARG(7), ARG(8), ARG(9), ARG(10));
     RET(11, r);
 }
+
+#ifdef TB_ENGINE
+const u32 *gdi_system_palette(void) { defpal(); return syspal; }
+u32 gdi_surface_dc(u32 bits, int w, int h, int bpp, int pitch)
+{
+    u32 dc = newobj(O_DC), b = newobj(O_BMP);
+    if (!dc || !b) return 0;
+    Obj *d = O(dc, 0), *o = O(b, 0);
+    d->pal = defpal(), d->bmp = b;
+    o->bits = bits, o->w = w, o->h = h, o->bpp = bpp, o->pitch = pitch, o->topdown = 1, o->foreign = 1, o->color = bpp == 16;
+    memcpy(o->tab, syspal, sizeof o->tab);
+    return dc;
+}
+void gdi_surface_dc_free(u32 dc) { Obj *d = O(dc, O_DC); if (d) { O(d->bmp, 0)->type = 0; d->type = 0; } }
+HLE(UpdateColors) { RET(1, 1); }
+HLE(SetBkMode) { RET(2, 2); }
+HLE(GetPaletteEntries)
+{
+    Obj *o = O(ARG(0), O_PAL);
+    u32 s = ARG(1), n = ARG(2), p = ARG(3);
+    if (o && p) for (u32 i = 0; i < n && s + i < 256; i++) M32(p + 4 * i) = bgr(o->tab[s + i]);
+    RET(4, o ? n : 0);
+}
+HLE(GetDeviceCaps)
+{
+    static const int k[][2] = {{8, SCR_W}, {10, SCR_H}, {12, 8}, {14, 1}, {24, -1}, {38, 0x2f99}, {88, 96}, {90, 96}, {104, 256}, {106, 20}, {108, 18}};
+    u32 i = ARG(1);
+    if (i == 12) RET(2, dd_mode_bpp());
+    for (int j = 0; j < 11; j++) if ((u32)k[j][0] == i) RET(2, k[j][1]);
+    RET(2, 0);
+}
+HLE(GetTextExtentPoint32A) { M32(ARG(3)) = 8 * ARG(2), M32(ARG(3) + 4) = 16; RET(4, 1); }
+HLE(TextOutA) { rt_log("TextOut %.*s", (int)ARG(4), GSTR(ARG(3))); RET(5, 1); }
+HLE(CreateFontA) { rt_log("CreateFont %d %s", (int)ARG(0), ARG(13) ? GSTR(ARG(13)) : ""); u32 h = newobj(O_BRUSH); RET(14, h); }
+HLE(GetGlyphOutlineA) { rt_log("GetGlyphOutline %x", ARG(1)); RET(7, -1); }
+HLE(GetOutlineTextMetricsA) { rt_log("GetOutlineTextMetrics"); RET(3, 0); }
+HLE(GetObjectA) { rt_log("GetObject %x %u", ARG(0), ARG(1)); RET(3, 0); }
+#endif

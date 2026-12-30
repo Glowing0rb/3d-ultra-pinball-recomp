@@ -1,6 +1,6 @@
 /* Overlay menu (F10 / Start): replaces the Win32 menu bar and file dialogs */
 #include "rt.h"
-#ifdef LOST_CONTINENT
+#if defined LOST_CONTINENT || defined TB_ENGINE
 #define WIDE_LABEL "Widescreen      "
 #else
 #define WIDE_LABEL "Widescreen table"
@@ -170,7 +170,7 @@ static void overlay_display(void)
         add(0, 0, 0, "");
         add(2, 0, 0, "Higher frame rates smooth the movement of the balls.");
         add(2, 0, 0, "The speed of the game stays the same.");
-#ifdef LOST_CONTINENT
+#if defined LOST_CONTINENT || defined TB_ENGINE
         add(2, 0, 0, "Widescreen continues the picture at the sides.");
 #else
         add(2, 0, 0, "Widescreen shows scores and messages on the table.");
@@ -194,6 +194,9 @@ static void overlay_display(void)
 void overlay_toggle(void)
 {
     if (open_) { overlay_nav(0, 0, 0, 1); return; }
+#ifdef TB_ENGINE
+    send_msg(main_hwnd(), 0x116, 0, 0); /* WM_INITMENU: the game updates what can be chosen */
+#endif
     nrow = 0;
     for (int i = 0; i < g_nmenu; i++) {
         menu_item *m = &g_menu[i];
@@ -205,7 +208,9 @@ void overlay_toggle(void)
     }
     add(0, 0, 0, "Port");
     add(1, 9001, 0, "Fullscreen / window");
+#ifndef TB_ENGINE /* nothing to choose there yet */
     add(1, 9003, 0, "Display options");
+#endif
     add(1, 9002, 0, "Show controls");
     int r = modal(GAME_TITLE " - Menu");
     if (r == 9001) video_toggle_fullscreen();

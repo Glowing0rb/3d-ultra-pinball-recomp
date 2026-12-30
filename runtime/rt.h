@@ -39,8 +39,6 @@ void ini_get(const char *file, const char *sec, const char *key, const char *def
 void ini_set(const char *file, const char *sec, const char *key, const char *val);
 
 /* ---- Screen / windows */
-#define SCR_W 640
-#define SCR_H 480
 extern u32 g_fb[SCR_W * SCR_H];
 extern int g_dirty;
 extern SDL_Window *g_win;
@@ -83,6 +81,8 @@ void window_blit32(u32 h, const u32 *px, int w, int hh);
 typedef struct { char text[64]; u32 id; int flags; int level; int popup; } menu_item;
 extern menu_item g_menu[96];
 extern int g_nmenu;
+void user_origin(u32 h, int *x, int *y);
+u32 user_item(u32 dialog, u32 id);
 int user_window_at(u32 h, int x, int y, int *ox, int *oy);
 int user_editing(int *y);
 void user_cursor_refresh(void);
@@ -126,6 +126,17 @@ void user_keys_taken(void);
 int user_covers(u32 hwnd);       /* the window (and no other) fills the screen */
 const u32 *gdi_colors(u32 bits); /* colour table of the bitmap with this pixel data */
 
+/* ---- NASCAR Pinball and Thrillride (tb.c) */
+#define SYSTEM_MODULE 0x0F200000u /* DDRAW.DLL and others */
+u32 tb_function(u32 module, const char *name);
+int tb_key(const char *name, int def);
+void dd_palette_changed(void);
+int dd_mode_bpp(void);
+const u32 *gdi_system_palette(void);
+u32 gdi_surface_dc(u32 bits, int w, int h, int bpp, int pitch);
+void gdi_surface_dc_free(u32 dc);
+static inline u32 rgb565(u32 c) { return (c >> 11) * 527 + 23 >> 6 << 16 | ((c >> 5 & 63) * 259 + 33 >> 6) << 8 | ((c & 31) * 527 + 23 >> 6); }
+
 /* ---- Audio / video */
 void audio_init(void);
 void audio_shutdown(void);
@@ -142,6 +153,8 @@ void stream_stop(void);
 void mci_poll(void);
 int indeo3_frame(const u8 *p, u32 n, int w, int h, u32 *out); /* indeo3.c */
 void indeo3_free(void);
+int indeo5_frame(const u8 *p, u32 n, int w, int h, u32 *out); /* indeo5.c */
+void indeo5_free(void);
 void audio_lock(void);
 void audio_unlock(void);
 void midi_start(const void *hmi, u32 n); /* HMI song from memory */

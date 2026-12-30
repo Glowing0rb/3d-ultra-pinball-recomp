@@ -3,6 +3,22 @@
 #include "rt.h"
 #include "game.h"
 
+#ifdef TB_ENGINE /* the newer library: the same list with other fields */
+#define C_NEXT 0x14
+#define C_ID 0x20
+#define C_X 0x04
+#define C_Y 0x08
+#define C_W 0x0c
+#define C_H 0x10
+#define C_PROC 0x00
+#define C_FLAGS 0x30
+#define C_TYPE 0x24
+#define C_GROUP 0x28
+#define C_PAGE 0x3c
+#define P_X 0x3c
+#define P_Y 0x40
+#define ACTIVE(f) (((f) & 0x8c) == 0x80) /* can be clicked, neither hidden nor disabled */
+#else
 #define C_NEXT 0x00
 #define C_ID 0x0c
 #define C_TYPE 0x10
@@ -19,9 +35,19 @@
 #define P_Y 0x14
 #define TYPE_BUTTON 6
 #define DISABLED 8
+#endif
 
 /* The few things the list does not tell */
-#ifdef ULTRA_PINBALL
+#ifdef TB_ENGINE
+#define KEYS_WANTED (M32(A_KEY_WANTED) != 0)
+static const u16 firsts[] = {0x2711, 0x2af9, 0};
+static const u16 backs[] = {0x65, 0x64, 0x2eff, 0x2afa + (GAME_IS_NASCAR), 0x4269, 0x5209, 0x9c41, 0x2716, 0};
+static const u16 forget[] = {0x64, 0x65, 0x2efe, 0x426a, 0x2af9, 0};
+#define NAMES (has(0x2b0b) || has(0x2b0d))              /* names of the players, the game has its own text fields */
+#define SHOOTER 0
+#define MEMORY 0
+#define PICKER 0
+#elif defined ULTRA_PINBALL
 #define KEYS_WANTED (has(0x4a3f) && M32(0x462670) < 4)                       /* waits for the new key of a function */
 static const u16 firsts[] = {0x2713, 0x2ee9, 0};        /* selected at first: Play Pinball, OK of a new game */
 static const u16 backs[] = {0x36b2, 0x3a99, 0x32ca, 0x2eea, 0x4a3a, 0}; /* what Escape presses: Cancel, No, OK of the scores */
@@ -56,6 +82,9 @@ static const u16 forget[] = {0x2ee4, 0x426a, 0x59de, 0x7349, 0xb3b1, 0x2b01, 0};
 #define A_MEMORY_SEL 0x461394u
 #define A_MEMORY_TURN 0x461360u
 #endif
+#ifndef NAMES
+#define NAMES 0
+#endif
 
 typedef struct { u32 id; int x, y, w, h; } Item;
 static Item it[64];
@@ -73,12 +102,23 @@ static void scan(void)
 {
     nit = nall = 0;
     for (u32 c = M32(A_CONTROLS), n = 0; c && c < GUEST_SIZE - 0x100 && n < 512; c = M32(c + C_NEXT), n++) {
+#ifndef TB_ENGINE
         u32 p = M32(c + C_PAGE), id = M32(c + C_ID), type = M32(c + C_TYPE);
         if (!p || p >= GUEST_SIZE - 0x100 || M32(c + C_FLAGS) & DISABLED) continue;
         int x = M32(c + C_X) - M32(p + P_X), y = M32(c + C_Y) - M32(p + P_Y), w = M32(c + C_W), h = M32(c + C_H), ox, oy;
         if (w < 1 || h < 1 || !user_window_at(M32(p + P_WINDOW), x + w / 2, y + h / 2, &ox, &oy)) continue;
         if (nall < 128) all[nall++] = id;
         if ((type == TYPE_BUTTON || IS_SWITCH(id)) && nit < 64) it[nit++] = (Item){id, x + ox, y + oy, w, h};
+#else
+        u32 p = M32(c + C_PAGE), id = M32(c + C_ID);
+        if (!p || p >= GUEST_SIZE - 0x100 || !ACTIVE(M32(c + C_FLAGS))) continue;
+        int x = (i32)M32(c + C_X) - (i32)M32(p + P_X), y = (i32)M32(c + C_Y) - (i32)M32(p + P_Y), w = M32(c + C_W), h = M32(c + C_H), ox, oy;
+        if (w < 1 || h < 1 || !user_window_at(M32(p + P_WINDOW), x + w / 2, y + h / 2, &ox, &oy)) continue;
+        if (nit && id < 0x100 && it[0].id >= 0x100) nit = nall = 0; /* a question covers everything else */
+        if (nit && id >= 0x100 && it[0].id < 0x100) continue;
+        if (nall < 128) all[nall++] = id;
+        if (nit < 64) it[nit++] = (Item){id, x + ox, y + oy, w, h};
+#endif
     }
 }
 static void remember(void)
@@ -116,7 +156,10 @@ static void refresh(void)
     if (MEMORY) sel = (i32)M32(A_MEMORY_TURN) == -1 ? 0x9c41 + (M32(A_MEMORY_SEL) & 3) : 0;
 #endif
     if (sel != old || ctx != oldctx) g_dirty = 1;
-    if (on && ctx > 1 && ctx != oldctx) point();
+    /* A page that is still opening may miss it, so say it again for a while */
+    static u32 pointed;
+    u32 now = SDL_GetTicks();
+    if (on && ctx > 1 && !pressed && (ctx != oldctx || (now - ctx_time < 1500 && now - pointed > 200))) pointed = now, point();
     int hide = on && ctx > 1;
     if (hide != hidden) { hidden = hide; user_cursor_refresh(); g_dirty = 1; }
 }
@@ -126,35 +169,59 @@ static void turn(int v)
     if (on == v) return;
     on = v;
     refresh();
+    if (v) point();
     g_dirty = 1;
 }
 void nav_pointer(void) { turn(0); }
-void nav_gamepad(void) { on = 1; }
+void nav_gamepad(void) { if (ctx) turn(1); else on = 1; }
 int nav_menu(void) { refresh(); return ctx != 0; }
 int nav_in_menu(void) { return ctx != 0; }
 int nav_shooter(void) { return SHOOTER; }
 
+/* Which button is next in a direction? First what lies straight ahead, then what lies a bit
+ * beside it, above and below simply the nearest one, so that everything can be reached. Last the
+ * other end of the same row or column. */
 static int gap(int a, int la, int b, int lb) { return a + la < b ? b - a - la : b + lb < a ? a - b - lb : 0; }
+static int common(int a, int la, int b, int lb) /* shared part in percent of the shorter one */
+{
+    int from = a > b ? a : b, to = a + la < b + lb ? a + la : b + lb;
+    return to > from ? 100 * (to - from) / (la < lb ? la : lb) : 0;
+}
+static Item *next(const Item *s, int dx, int dy)
+{
+    Item *best = NULL;
+    int min = 1 << 30, best_rank = 9;
+    for (int i = 0; i < nit; i++) {
+        Item *t = &it[i];
+        int x = t->x + t->w / 2 - s->x - s->w / 2, y = t->y + t->h / 2 - s->y - s->h / 2;
+        int along = dx ? common(s->x, s->w, t->x, t->w) : common(s->y, s->h, t->y, t->h);
+        int across = dx ? common(s->y, s->h, t->y, t->h) : common(s->x, s->w, t->x, t->w);
+        int off = dx ? gap(s->y, s->h, t->y, t->h) : gap(s->x, s->w, t->x, t->w);
+        int ahead = dx ? x * dx : y * dy, side = abs(dx ? y : x), rank, score;
+        if (t->id == s->id || along > 50) continue; /* beside it, not ahead */
+        if (ahead > 0) {
+            rank = across >= 25 ? 0 : (dx ? 3 * off : off) < ahead ? 1 : 2;
+            if (rank == 2 && dx) continue;
+            score = ahead + 2 * off + side / 3;
+        } else {
+            if (side > (dx ? s->h < t->h ? s->h : t->h : s->w < t->w ? s->w : t->w) / 2) continue;
+            rank = 3, score = ahead;
+        }
+        if (rank < best_rank || (rank == best_rank && score < min)) best_rank = rank, min = score, best = t;
+    }
+    return best;
+}
 static void move(int dx, int dy)
 {
+    static struct { u32 ctx, from, to; int dx, dy; } last;
     if (!on) { turn(1); return; } /* the first press only shows the selection */
-    Item *s = item(sel), *best = NULL;
+    Item *s = item(sel), *t = NULL;
     if (!s) return;
-    int cx = 2 * s->x + s->w, cy = 2 * s->y + s->h, min = 1 << 30;
-    for (int wrap = 0; wrap < 2 && !best; wrap++)
-        for (int i = 0; i < nit; i++) {
-            Item *t = &it[i];
-            if (t == s) continue;
-            int x = 2 * t->x + t->w - cx, y = 2 * t->y + t->h - cy;
-            int ahead = (dx ? x * dx : y * dy) / 2, side = abs(dx ? y : x) / 2;
-            int off = dx ? gap(s->y, s->h, t->y, t->h) : gap(s->x, s->w, t->x, t->w);
-            if (wrap) { if (ahead >= 0 || off) continue; } /* the other end of the same row */
-            else if (ahead < 8 || off > 2 * ahead) continue;
-            int score = ahead + 3 * off + side / 3;
-            if (score < min) min = score, best = t;
-        }
-    if (!best) return;
-    sel = best->id;
+    if (last.ctx == ctx && last.to == sel && last.dx == -dx && last.dy == -dy) t = item(last.from); /* and back again */
+    if (!t) t = next(s, dx, dy);
+    if (!t) return;
+    last.ctx = ctx, last.from = sel, last.to = t->id, last.dx = dx, last.dy = dy;
+    sel = t->id;
     point();
     remember();
     g_dirty = 1;
@@ -231,7 +298,7 @@ int nav_key(int vk, int down, int repeat)
         return sent[vk] = pad_game_key(ok ? PK_PLUNGER : dx < 0 ? PK_LEFT : PK_RIGHT);
     }
     if (ok) {
-        if (!on) return vk;
+        if (!on || (NAMES && vk == 32)) return vk;
         sent[vk] = -2;
         press(1, sel);
         return 0;
@@ -260,21 +327,52 @@ void nav_update(void)
     t = SDL_GetTicks();
     refresh();
 }
-static void frame(u32 *px, Item *s, int d, u32 c)
+/* The games highlight what is under the pointer by the colour of its text. The newer ones do not do
+ * that for names and the current choice (number of players, keyboard or gamepad), so change
+ * the colours in the same way here. Without such text nothing happens. */
+#ifdef TB_ENGINE
+static u32 rgb(int r, int g, int b) { return (u32)(r < 0 ? 0 : r) << 16 | (u32)(g < 0 ? 0 : g) << 8 | (u32)(b < 0 ? 0 : b); }
+static void highlight(u32 *px, const Item *s)
 {
-    int x0 = s->x - d, y0 = s->y - d, x1 = s->x + s->w + d - 1, y1 = s->y + s->h + d - 1;
-    x0 = x0 < 0 ? 0 : x0, y0 = y0 < 0 ? 0 : y0, x1 = x1 >= SCR_W ? SCR_W - 1 : x1, y1 = y1 >= SCR_H ? SCR_H - 1 : y1;
-    for (int x = x0; x <= x1; x++) px[y0 * SCR_W + x] = px[y1 * SCR_W + x] = c;
-    for (int y = y0; y <= y1; y++) px[y * SCR_W + x0] = px[y * SCR_W + x1] = c;
+    int name = s->id - (GAME_IS_NASCAR ? 0x2b0d : 0x2b0b) < 4, players = s->id - (0x2afc + GAME_IS_NASCAR) < 4;
+    if (!name && !players && s->id != 0x2ef2 && s->id != 0x2ef3) return;
+    u32 ball = px[(s->y + s->h / 2) * SCR_W + s->x + s->w / 4];
+    for (int y = s->y < 0 ? 0 : s->y; y < s->y + s->h && y < SCR_H; y++)
+        for (int x = s->x < 0 ? 0 : s->x; x < s->x + s->w && x < SCR_W; x++) {
+            u32 *p = &px[y * SCR_W + x];
+            int r = *p >> 16 & 255, g = *p >> 8 & 255, b = *p & 255;
+            int low = r < g ? r : g, high = r > g ? r : g;
+            low = b < low ? b : low, high = b > high ? b : high;
+            int white = low > 60 ? (low - 60) * 255 / 195 : 0;
+            if (GAME_IS_NASCAR) {
+                if (name) { if (high - low < 100) *p = rgb(low, 150 + low * 105 / 255, low); } /* dark on white: green */
+                else if (r > 90 && 2 * g < r && 2 * b < r) *p = rgb(g, r, b);                 /* red: green */
+            } else if (players) /* white: a darker tone of the ball */
+                *p = rgb(r - white + (int)(ball >> 16 & 255) * white / 420, g - white + (int)(ball >> 8 & 255) * white / 420, b - white + (int)(ball & 255) * white / 420);
+            else if (name) *p = rgb(r, g, b - white);                     /* white: yellow */
+            else if (g > 90 && 2 * r < g && 2 * b < g) *p = rgb(g, g, b); /* green: yellow */
+        }
 }
+#elif defined CREEP_NIGHT
+/* The candles do not change either, so the green text to the left of them turns yellow */
+static void highlight(u32 *px, const Item *s)
+{
+    if (!IS_SWITCH(s->id)) return;
+    for (int y = s->y < 0 ? 0 : s->y; y < s->y + s->h && y < SCR_H; y++)
+        for (int x = s->x < 380 ? 0 : s->x - 380; x < s->x && x < SCR_W; x++) {
+            u32 *p = &px[y * SCR_W + x];
+            int r = *p >> 16 & 255, g = *p >> 8 & 255, b = *p & 255;
+            if (g > r + 40 && g > b + 40) *p = (u32)(g * 5 / 4 > 255 ? 255 : g * 5 / 4) << 16 | (u32)g << 8 | (u32)b;
+        }
+}
+#else
+#define highlight(px, s) (void)(s)
+#endif
 void nav_draw(u32 *px)
 {
     Item *s = on && ctx > 1 ? item(sel) : NULL;
     if (!s) return;
-    frame(px, s, 4, 0);
-    frame(px, s, 3, 0xffe060);
-    frame(px, s, 2, 0xffe060);
-    frame(px, s, 1, 0);
+    highlight(px, s);
     if (edit() && pad_last()) {
         static const char hint[] = "D-pad: up/down letter, right next, left delete   A: OK";
         int x = (SCR_W - 8 * (int)(sizeof hint - 1)) / 2, y;

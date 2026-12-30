@@ -1,9 +1,9 @@
-# 3-D Ultra Pinball 1 to 3 – native ports by static recompilation
+# 3-D Ultra Pinball – native ports by static recompilation
 
-Makes the first three games of the series by Sierra/Dynamix, **3-D Ultra Pinball**,
-**3-D Ultra Pinball: Creep Night** (1996) and **3-D Ultra Pinball: The Lost Continent** (1997),
-playable natively on current Windows and Linux (including the Steam Deck), without Wine or an
-emulator. A macOS build is available but **experimental and untested**.
+Makes the pinball series by Sierra/Dynamix playable natively on current Windows and Linux
+(including the Steam Deck), without Wine or an emulator: **3-D Ultra Pinball** (1995),
+**Creep Night** (1996), **The Lost Continent** (1997), **3-D Ultra NASCAR Pinball** (1998) and
+**3-D Ultra Pinball: Thrillride** (2000). A macOS build is available but **experimental and untested**.
 
 **This project contains no part of the games.** It only contains the recompiler and its own
 runtime. You need your own copy of each game.
@@ -27,6 +27,16 @@ To build games, the launcher needs the project folder around it (the package con
 Python 3.9+; it downloads the same tools as described below. To only play, copy `dist/` anywhere:
 the launcher finds the games next to it, without Python.
 
+## Everything in one package
+
+    python3 bundle.py CREEP.iso PINBALL3.iso ...                  # for the system you are on
+    python3 bundle.py *.iso --target linux windows
+
+builds the given games and puts them into one package together with the launcher, which then shows
+only these games and nothing to build. For Linux this is a single AppImage that needs nothing else
+(good for the Steam Deck: add it as a non-Steam game), for Windows a folder. Both can be made on
+any system. The result is in `dist/bundle/`. **It contains the games, so do not pass it on.**
+
 ## Building without the launcher
 
 You need Python 3.9+, about 1 GB of disk space and, for the first build, internet access.
@@ -36,17 +46,21 @@ You need Python 3.9+, about 1 GB of disk space and, for the first build, interne
     python3 build.py CD.iso --soundfont none     # without music
 
 Instead of an image (`.iso`, `.bin`) you can pass the folder of an installation. The script
-recognizes the game by the SHA-256 checksum of its program and accepts only these three files:
+recognizes the game by the SHA-256 checksum of its program and accepts only these five files:
 
 | Game | Program | Result |
 |---|---|---|
 | Creep Night | `PINBALL2.EXE` (1.0, English) | `dist/creepnight/<system>/creepnight` |
 | 3-D Ultra Pinball | `PINBALL.EXE` (English) | `dist/ultrapinball/<system>/ultrapinball` |
 | The Lost Continent | `PINBALL3.EXE` (English) | `dist/lostcontinent/<system>/lostcontinent` |
+| NASCAR Pinball | `PINBALL.EXE` (English) | `dist/nascar/<system>/nascar` |
+| Thrillride | `PINBALL.EXE` (English) | `dist/thrillride/<system>/thrillride` |
 
     58385331077c0f3949e5b6320a8079e15af02d95002ab3dd4670c96e6ff9af54  PINBALL2.EXE
-    4e675a78ba3aa5dc11d5f85f494e4beaefc7f2ea7b85f5f0ab9dc6264946696b  PINBALL.EXE
+    4e675a78ba3aa5dc11d5f85f494e4beaefc7f2ea7b85f5f0ab9dc6264946696b  PINBALL.EXE   (3-D Ultra Pinball)
     67b6fe08be195b5d2d9ccd912f1170bf104b3d040b80806f363e5b53ccd5c899  PINBALL3.EXE
+    62acae55ed42456d83ff55c6cace8ca073b231a039a8ea73f6749abd91574f8e  PINBALL.EXE   (NASCAR Pinball)
+    8c344e2d49ffa44669841f007b4d59de4e6c87b8a5216a704666610720d3ed5e  PINBALL.EXE   (Thrillride)
 
 All of them are the English versions. We do not know whether German or other localized versions with
 different programs exist. If yours has another checksum, the build stops: the port relies on
@@ -79,7 +93,7 @@ already built the same targets.
 ### Steam Deck
 
 Build in desktop mode or copy `dist/` over, then use *Add a Game → Add a Non-Steam Game* in
-Steam and select the launcher, `creepnight`, `ultrapinball` or `lostcontinent`. Do not enable Proton.
+Steam and select the launcher or the program of a game. Do not enable Proton.
 
 ### macOS (experimental)
 
@@ -112,12 +126,13 @@ the keys in the game or turn off the shortcuts in the system settings.
 | Fullscreen | F11, Alt+Enter | in the menu |
 
 Keys can be changed in the preferences of the game; the gamepad follows. The table shows the keys
-of Creep Night and The Lost Continent; 3-D Ultra Pinball lists its own under *F10*.
+of the later games; 3-D Ultra Pinball lists its own under *F10*.
 
-No menu or minigame needs a mouse. A frame marks the selected button; it appears with the first
-arrow key or as soon as a gamepad is used, and disappears when the mouse is moved.
+No menu or minigame needs a mouse. The selected button lights up as it does under the mouse pointer,
+beginning with the first arrow key or as soon as a gamepad is used.
 
-- **High score name with a gamepad:** up/down changes the letter, right adds one, left or B deletes, A is OK.
+- **Leaving a table:** Esc / Select, in NASCAR Pinball *F10 / Start → Main Menu*.
+- **High score name with a gamepad (first three games):** up/down changes the letter, right adds one, left or B deletes, A is OK.
 - **Shooting Gallery and Ghostaga (Creep Night):** Enter, Space, the plunger key or any of A, B, X, Y, L1, R1 shoots.
 - **Goblins on the ropes (Creep Night):** left/right selects a skull, Enter, Space or A confirms.
 - **Key assignment by keyboard:** the arrow keys can be assigned like any other key, so they select
@@ -125,8 +140,9 @@ arrow key or as soon as a gamepad is used, and disappears when the mouse is move
 
 ## Display options
 
-The options are off by default and apply to all games. Change them in the launcher, with
-*F10 → Display options* in a game, or in `PORT.INI`.
+The options are off by default and apply to the first three games. **NASCAR Pinball and Thrillride
+use a newer engine and do not have them yet**; they run as the original with 800x600 pixels. Change
+the options in the launcher, with *F10 → Display options* in a game, or in `PORT.INI`.
 
 - **Frame rate** (`FrameRate`): `0` = original (40 fps), `-1` = unlimited, any other number from
   40 = cap in fps. The game still calculates 40 steps per second, so physics and speed stay the
@@ -152,7 +168,8 @@ The options are off by default and apply to all games. Change them in the launch
 `--window`, `--fullscreen`, or a data folder as an argument. Saved games, high scores,
 settings and `log.txt` are stored in `%APPDATA%\CreepNight` on Windows,
 `~/.local/share/CreepNight` on Linux and `~/Library/Application Support/CreepNight` on macOS;
-for the other games the folder is called `UltraPinball` or `LostContinent`. `PORT.INI`, with
+for the other games the folder is called `UltraPinball`, `LostContinent`, `NascarPinball` or `Thrillride`.
+The last two keep there in `REGISTRY.INI` what the originals wrote to the registry. `PORT.INI`, with
 `Fullscreen=0/1`, `Smooth=0/1` and the display options above in its `[Port]` section, is shared by
 all games and lies in the folder `UltraPinballPorts` beside them. The first start takes over the
 settings of an older version. High scores are saved right after they are entered.
@@ -162,11 +179,14 @@ settings of an older version. High scores are saved right after they are entered
 1. `recomp/recomp.py` finds all functions of the EXE with the help of its relocation table
    and translates each x86 instruction to C (`generated-*/`). The Lost Continent keeps the rules of
    its tables in 15 DLLs; they are translated together with the EXE, each at an address of its own.
+   The programs of NASCAR Pinball and Thrillride have no relocation table; `recomp/relocs.py`
+   reconstructs it.
 2. `runtime/` replaces the parts of Win32, GDI, DirectSound, MCI and the HMI sound library that
    the games use with SDL2, a MIDI synthesizer (TinySoundFont) and decoders for Cinepak,
-   Indeo 3 and MS ADPCM. `runtime/game.h` holds what differs between the games.
+   Indeo 3 and 5 and MS ADPCM. `runtime/tb.c` adds DirectDraw and the registry for the two newer games. `runtime/game.h` holds what differs between the games.
 3. `build.py` downloads Zig (used as the C compiler) and SDL2 and builds everything.
 4. `launcher/` is a small program of its own that uses SDL2 and calls `build.py`.
+5. `bundle.py` collects the finished games; `appimage/squashfs.py` writes the file system of the AppImage.
 
 `recomp/selftest.py` compares the translated instructions with a CPU emulator. It needs the
 Python packages `unicorn`, `capstone` and `pefile`:
@@ -176,8 +196,8 @@ Python packages `unicorn`, `capstone` and `pefile`:
 
 SDL2 (zlib), TinySoundFont/TinyMidiLoader (MIT/zlib), font8x8 (public domain), and
 GeneralUser GS by S. Christian Collins (its own free licence, downloaded during the build).
-The Indeo 3 decoder is written from the public description of the format; the numbers in its
-difference tables were taken from FFmpeg (`indeo3data.h`).
+The Indeo 3 and 5 decoders are written from the public knowledge about the formats; the fixed
+numbers in their tables were taken from FFmpeg (`indeo3data.h`, `ivi.c`, `indeo5data.h`).
 
 ## AI disclosure
 

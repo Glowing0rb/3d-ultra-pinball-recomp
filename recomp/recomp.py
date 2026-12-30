@@ -10,6 +10,8 @@ import re
 import sys
 
 import pefile
+
+import relocs
 from capstone import CS_ARCH_X86, CS_MODE_32, Cs
 from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_OP_REG, X86_REG_FS, X86_REG_GS
 
@@ -115,6 +117,8 @@ LOST_CONTINENT = {
     0x407455: 'hook_move_rest',
 }
 GAMES['67b6fe08be195b5d2d9ccd912f1170bf104b3d040b80806f363e5b53ccd5c899'] = LOST_CONTINENT
+GAMES['62acae55ed42456d83ff55c6cace8ca073b231a039a8ea73f6749abd91574f8e'] = NASCAR = {}
+GAMES['8c344e2d49ffa44669841f007b4d59de4e6c87b8a5216a704666610720d3ed5e'] = THRILLRIDE = {}
 HOOKS = {}
 DLL_BASE = 0x910000                 # libraries follow the stack, each at an address of its own
 
@@ -642,25 +646,34 @@ class Image:
 
     def add(self, path, base):
         with open(path, 'rb') as f:
-            data = f.read()
-        pe = pefile.PE(data=data)
+            file = f.read()
+        pe = pefile.PE(data=file)
         im = bytearray(pe.get_memory_mapped_image())
         im += b'\0' * ((pe.OPTIONAL_HEADER.SizeOfImage - len(im)) if base == BASE else -len(im) % 0x10000)
         delta = base - pe.OPTIONAL_HEADER.ImageBase
-        for e in (e for r in pe.DIRECTORY_ENTRY_BASERELOC for e in r.entries if e.type == 3):
-            self.relocs.append(base + e.rva)
-            if delta:
-                v = int.from_bytes(im[e.rva:e.rva + 4], 'little') + delta
-                im[e.rva:e.rva + 4] = (v & 0xffffffff).to_bytes(4, 'little')
         s = pe.sections[0]
-        self.ranges.append((base + s.VirtualAddress, base + s.VirtualAddress + s.Misc_VirtualSize))
+        text = (base + s.VirtualAddress, base + s.VirtualAddress + s.Misc_VirtualSize)
+        if hasattr(pe, 'DIRECTORY_ENTRY_BASERELOC'):
+            places = [base + e.rva for r in pe.DIRECTORY_ENTRY_BASERELOC for e in r.entries if e.type == 3]
+        else:
+            assert base == pe.OPTIONAL_HEADER.ImageBase
+            data = [(base + x.VirtualAddress, base + x.VirtualAddress + min(x.Misc_VirtualSize, x.SizeOfRawData))
+                    for x in pe.sections if x.Name.strip(b'\0') in (b'.rdata', b'.data')]
+            places = relocs.find(bytes(im), base, text, data, [base + pe.OPTIONAL_HEADER.AddressOfEntryPoint])
+        for a in places:
+            self.relocs.append(a)
+            if delta:
+                rva = a - base
+                v = int.from_bytes(im[rva:rva + 4], 'little') + delta
+                im[rva:rva + 4] = (v & 0xffffffff).to_bytes(4, 'little')
+        self.ranges.append(text)
         for d in pe.DIRECTORY_ENTRY_IMPORT:
             for i in d.imports:
                 self.imports[i.address + delta] = i.name.decode()
         if hasattr(pe, 'DIRECTORY_ENTRY_EXPORT'):
             self.entries += [base + x.address for x in pe.DIRECTORY_ENTRY_EXPORT.symbols]
         self.im += b'\0' * (base - BASE - len(self.im)) + im
-        return hashlib.sha256(data).hexdigest(), base + pe.OPTIONAL_HEADER.AddressOfEntryPoint
+        return hashlib.sha256(file).hexdigest(), base + pe.OPTIONAL_HEADER.AddressOfEntryPoint
 
     def u32(self, a):
         return int.from_bytes(self.im[a - BASE:a - BASE + 4], 'little')
@@ -726,6 +739,8 @@ def analyse(img, entry):
                     while q in img.relset and img.code(img.u32(q)) and T - q <= 64 and q >= nx:
                         t.insert(0, (q, img.u32(q)))
                         q -= 4
+                    if p not in img.relset:                  # some tables start at index 1
+                        p += 4
                     while p in img.relset and img.code(img.u32(p)):
                         t.append((p, img.u32(p)))
                         p += 4
@@ -834,6 +849,7 @@ def main():
             continue
         f = funcs[a] = analyse(img, a)
         todo += f.calls
+    funcs = {a: f for a, f in funcs.items() if f.ins}        # the rest was data that looks like a pointer
     # functions whose callers read flags after the call
     flagret, flagin = set(), set()
     while True:

@@ -23,6 +23,10 @@ static void to_rel(const char *g, char *rel, size_t n)
     while (*g == '\\' || *g == '/') g++;
     if (!SDL_strncasecmp(g, "GAME", 4) && (g[4] == '\\' || g[4] == '/' || !g[4])) g += 4;
     while (*g == '\\' || *g == '/') g++;
+#ifdef TB_ENGINE /* the CD */
+    if (!SDL_strncasecmp(g, CD_LABEL, sizeof CD_LABEL - 1) && strchr("\\/", g[sizeof CD_LABEL - 1])) g += sizeof CD_LABEL - 1;
+    while (*g == '\\' || *g == '/') g++;
+#endif
     size_t i = 0;
     for (; *g && i + 1 < n; g++) rel[i++] = *g == '\\' ? '/' : *g;
     rel[i] = 0;
@@ -346,7 +350,11 @@ HLE(GetModuleFileNameA)
     snprintf(p, sizeof p, GUEST_DIR "\\%s", library_name(ARG(0)));
     RET(3, put_str(ARG(1), ARG(2), p));
 }
+#ifdef TB_ENGINE
+HLE(GetLogicalDrives) { RET(0, 12); }
+#else
 HLE(GetLogicalDrives) { RET(0, 4); }
+#endif
 
 /* ---------------------------------------------------------------- Process */
 static u32 static_str(u32 *slot, const char *s, u32 n)
@@ -367,6 +375,9 @@ HLE(FreeLibrary) { library_free(ARG(0)); RET(1, 1); }
 HLE(GetProcAddress)
 {
     if (ARG(0) == SOS_MODULE) RET(2, sos_function(GSTR(ARG(1))));
+#ifdef TB_ENGINE
+    if (ARG(0) >= SYSTEM_MODULE && ARG(0) < SYSTEM_MODULE + 0x10000) RET(2, tb_function(ARG(0), GSTR(ARG(1))));
+#endif
     if (ARG(1) > 0xffff && ARG(0) < 0x0F000000) {
         u32 f = library_function(ARG(0), GSTR(ARG(1)));
         if (f) RET(2, f);
@@ -387,14 +398,22 @@ HLE(GlobalMemoryStatus)
     u32 p = ARG(0), m = 128u << 20;
     M32(p) = 32, M32(p + 4) = 10, M32(p + 8) = m, M32(p + 12) = m - (16u << 20), M32(p + 16) = m, M32(p + 20) = m;
     M32(p + 24) = 0x7fff0000, M32(p + 28) = 0x70000000;
-#if !defined ULTRA_PINBALL && !defined LOST_CONTINENT
+#ifdef CREEP_NIGHT
     /* Performance rating the game never sets but checks right after this call:
      * from 4 up it picks the 640x480 videos (Cinepak) instead of the small Indeo ones */
     M32(0x46c964) = 4;
 #endif
     RET(1, 0);
 }
-HLE(ExitProcess) { rt_log("ExitProcess(%u)", ARG(0)); rt_exit((int)ARG(0)); }
+HLE(ExitProcess)
+{
+    u32 code = ARG(0);
+    rt_log("ExitProcess(%u)", code);
+#ifdef ULTRA_PINBALL
+    if (code == 1) code = 0; /* what this game always returns, it is not an error */
+#endif
+    rt_exit((int)code);
+}
 HLE(GetLastError) { RET(0, g_last_error); }
 HLE(SetLastError) { g_last_error = ARG(0); RET(1, 0); }
 HLE(GetCurrentThreadId) { RET(0, 1); }
@@ -500,6 +519,8 @@ HLE(timeKillEvent)
 }
 
 /* ---------------------------------------------------------------- Registry */
+#ifndef TB_ENGINE
 HLE(RegOpenKeyExA) { RET(5, 2); }
 HLE(RegQueryValueExA) { RET(6, 2); }
 HLE(RegCloseKey) { RET(1, 0); }
+#endif

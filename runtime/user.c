@@ -634,6 +634,18 @@ HLE(ChildWindowFromPoint)
     }
     RET(3, p->h);
 }
+HLE(ChildWindowFromPointEx)
+{
+    Win *p = W(ARG(0));
+    int x = (i32)ARG(1), y = (i32)ARG(2);
+    if (!p || x < 0 || y < 0 || x >= p->w || y >= p->hh) RET(4, 0);
+    for (int i = 0; i < nz; i++) {
+        Win *w = &win[zo[i]];
+        if (!((ARG(3) & 1) && !w->vis) && !((ARG(3) & 2) && !w->enabled) && (w->style & 0x40000000) && w->parent == p->h && x >= w->x && y >= w->y && x < w->x + w->w && y < w->y + w->hh)
+            RET(4, w->h);
+    }
+    RET(4, p->h);
+}
 HLE(SetScrollRange)
 {
     Win *w = W(ARG(0));
@@ -675,6 +687,17 @@ HLE(UpdateWindow)
     Win *w = W(ARG(0));
     if (w && w->ur > w->ul && shown(w)) send_msg(w->h, 0x0f, 0, 0);
     RET(1, 1);
+}
+HLE(RedrawWindow) /* (window, rect, region, flags) */
+{
+    Win *w = W(ARG(0));
+    u32 r = ARG(1), f = ARG(3);
+    if (w && (f & 1)) {
+        if (r) inval(w, (i32)M32(r), (i32)M32(r + 4), (i32)M32(r + 8), (i32)M32(r + 12), f & 4);
+        else inval(w, 0, 0, w->w, w->hh, f & 4);
+    }
+    if (w && (f & 0x100) && w->ur > w->ul && shown(w)) send_msg(w->h, 0x0f, 0, 0);
+    RET(4, 1);
 }
 HLE(BeginPaint)
 {
@@ -718,6 +741,13 @@ void window_blit32(u32 h, const u32 *px, int sw, int sh)
             if (dx < 0 || dy < 0 || dx >= SCR_W || dy >= SCR_H || own[dy * SCR_W + dx] != id) continue;
             g_fb[dy * SCR_W + dx] = px[y * sh / w->hh * sw + x * sw / w->w];
         }
+}
+
+void user_origin(u32 h, int *x, int *y) { origin(W(h), x, y); }
+u32 user_item(u32 dlg, u32 id)
+{
+    for (int i = 0; i < MAXW; i++) if (win[i].h && win[i].parent == dlg && win[i].id == id) return win[i].h;
+    return 0;
 }
 
 /* Screen position of a window. Returns whether a click at this point (relative to it) reaches it */

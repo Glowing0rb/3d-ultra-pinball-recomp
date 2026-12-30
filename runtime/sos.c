@@ -1,6 +1,7 @@
 /* HMI Sound Operating System: the part of its DLL that 3-D Ultra Pinball uses. Samples and
  * streams play straight from the memory of the game, songs go to the MIDI synthesizer. */
 #include "rt.h"
+#ifndef TB_ENGINE
 
 /* Sample description, also used for streams (there without the reserved bytes 2..3 in front) */
 #define S_DATA 0x00
@@ -238,3 +239,4 @@ u32 sos_function(const char *name) /* the game asks for all functions, but calls
     for (size_t i = 0; i < sizeof table / sizeof *table; i++) if (!strcmp(table[i].name, name)) return rt_register(table[i].name, table[i].fn);
     return 0;
 }
+#endif

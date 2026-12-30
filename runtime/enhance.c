@@ -12,6 +12,7 @@
  * Widescreen: the table only fills the upper 416 of 480 lines; the status panel below is cut off and
  * its contents (everything that differs from the empty panel) are drawn over the table. */
 #include "rt.h"
+#ifndef TB_ENGINE
 
 #define STEP_MS 25
 
@@ -582,7 +583,7 @@ static void move_flippers(double now)
 
 /* ---- The image between two steps */
 enum { SHADOW, FLIPPER, SPRITE };
-typedef struct { int kind, flipper, clip; Sprite *s; double x, y, scale; SDL_FRect area; } Item;
+typedef struct { int kind, flipper, clip; Sprite *s; double x, y, scale; SDL_FRect area; int depth; } Item;
 static Item item[256];
 static int nitem, scene;
 static u32 plain[SCR_W * SCR_H]; /* the step without balls */
@@ -634,7 +635,8 @@ static void build_plain(void)
 #elif defined LOST_CONTINENT
     save(A_FLIPPERS - 0x10, MAX_FLIPPERS * FLIPPER_SIZE);
     save(A_BALL, 4);
-    save(0x43d0b8, 4); /* shade of a sprite */
+    save(0x43d0b8, 4); /* distance of the ball that is being drawn */
+    save(0x4426d0, 4);
 #endif
     gcall(F_DRAW_LIST, 0, NULL);
     memcpy(plain, g_fb, sizeof plain);
@@ -668,11 +670,59 @@ static void prepare(void)
 
 static void add_flipper(int i, SDL_FRect area, int clip)
 {
-    if (nitem < 256) item[nitem++] = (Item){FLIPPER, i, clip, NULL, 0, 0, 1, area};
+    if (nitem < 256) item[nitem++] = (Item){FLIPPER, i, clip, NULL, 0, 0, 1, area, 0};
 }
 static void add_sprite(int kind, Sprite *s, double x, double y, double scale, SDL_FRect area, int clip)
 {
-    if (s && nitem < 256) item[nitem++] = (Item){kind, 0, clip, s, x, y, scale, area};
+    if (s && nitem < 256) item[nitem++] = (Item){kind, 0, clip, s, x, y, scale, area, 0};
+}
+/* Colours of a sprite with a border of one pixel, three times as large */
+static u32 *enlarged(const Sprite *s)
+{
+    int w = (s->w + 2) * 3, h = (s->h + 2) * 3;
+    u32 *t = malloc(w * h * 4);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            int X = x / 3 - 1, Y = y / 3 - 1, best = 99;
+            u32 c = 0;
+            if (X >= 0 && Y >= 0 && X < s->w && Y < s->h) c = s->px[Y * s->w + X];
+            for (int j = -1; !(c >> 24) && j <= 1; j++) /* colour under transparent edges, for filtering */
+                for (int i = -1; i <= 1; i++) {
+                    int u = X + i, v = Y + j;
+                    if (u < 0 || v < 0 || u >= s->w || v >= s->h || !s->px[v * s->w + u] || i * i + j * j >= best) continue;
+                    best = i * i + j * j;
+                    c = s->px[v * s->w + u] & 0xffffff;
+                }
+            t[y * w + x] = c;
+        }
+    return t;
+}
+#ifdef LOST_CONTINENT
+/* The game paints the reflection of the table into the bitmap of the ball, so it changes all the time */
+static void update_ball(Sprite *s)
+{
+    u32 b = s ? gcall(F_GET_BITMAP, 2, (u32[]){s->anim, s->index}) : 0, im = b ? M32(b + 8) : 0;
+    if (!im) return;
+    u32 pitch = M32(im + 8), bits = M32(im + 0x14);
+    int changed = 0;
+    for (int y = 0; y < s->h; y++)
+        for (int x = 0; x < s->w; x++) {
+            u32 *d = &s->px[y * s->w + x], c = sprite_pal[M8(bits + (u32)(y + s->y) * pitch + (u32)(x + s->x))] | 0xff000000;
+            if (*d && *d != c) *d = c, changed = 1;
+        }
+    if (changed && s->tex) {
+        u32 *t = enlarged(s);
+        SDL_UpdateTexture(s->tex, NULL, t, (s->w + 2) * 12);
+        free(t);
+    }
+}
+#else
+static void update_ball(Sprite *s) { (void)s; }
+#endif
+/* The last item is a ball or its shadow: parts of the table can be in front of it */
+static void set_depth(int before, u32 depth)
+{
+    if (nitem > before) item[before].depth = (i16)depth;
 }
 static int overlaps(SDL_FRect a, const Sprite *s, double x, double y)
 {
@@ -780,6 +830,11 @@ static void draw_between(double f, double passed)
     R = regs;
 
 #define E32(e, o) (*(mu32 *)(entries + (e) * ENTRY + (o))).v
+#ifdef E_DEPTH
+#define DEPTH(e) E32(e, E_DEPTH)
+#else
+#define DEPTH(e) 0
+#endif
     nitem = 0;
     for (u32 e = 0; e < count; e++) {
         int b = (int)((E32(e, E_BALL) - A_BALLS) / BALL_SIZE);
@@ -789,7 +844,9 @@ static void draw_between(double f, double passed)
             if (moves(b) && shadow0[b].on && shadow1[b].on && hypot(shadow1[b].x - shadow0[b].x, shadow1[b].y - shadow0[b].y) < 80)
                 x = lerp(shadow0[b].x, shadow1[b].x, f), y = lerp(shadow0[b].y, shadow1[b].y, f);
             if (parts) follow(&shadow_way[b], &x, &y, ball[b].x, ball[b].y, passed);
+            int at = nitem;
             add_sprite(SHADOW, sprite(E32(e, E_BITMAP), E32(e, E_SIZE), 1), x, y, 1, (SDL_FRect){0}, 0);
+            set_depth(at, DEPTH(e));
         } else {
             w = h = ball[b].size;
             x = ball[b].x, y = ball[b].y;
@@ -807,7 +864,11 @@ static void draw_between(double f, double passed)
         if (b < 0 || b >= NBALL || !ball[b].seen || (fl & FL_SHADOW)) continue;
         if (E32(e, E_BITMAP)) {
             u32 z = E32(e, E_SIZE);
-            add_sprite(SPRITE, sprite(E32(e, E_BITMAP), z, 1), ball[b].x, ball[b].y, ball[b].size / (20 - (int)z), (SDL_FRect){0}, 0);
+            int at = nitem;
+            Sprite *s = sprite(E32(e, E_BITMAP), z, 1);
+            update_ball(s);
+            add_sprite(SPRITE, s, ball[b].x, ball[b].y, ball[b].size / (20 - (int)z), (SDL_FRect){0}, 0);
+            set_depth(at, DEPTH(e));
         } else if (an == fanim && index - 1 < 3 * nf) { if (flipper_shown[(index - 1) / 3]) add_flipper((int)(index - 1) / 3, ball[b].area, 1); }
         else if (E32(e, E_USED)) add_sprite(SPRITE, sprite(an, index, 0), fl & FL_PLACED ? (i32)E32(e, E_X) : 0, fl & FL_PLACED ? (i32)E32(e, E_Y) : 0, 1, ball[b].area, 1);
     }
@@ -850,21 +911,7 @@ static SDL_Texture *texture(SDL_Renderer *ren, Sprite *s)
 {
     if (s->tex) return s->tex;
     int w = (s->w + 2) * 3, h = (s->h + 2) * 3;
-    u32 *t = malloc(w * h * 4);
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) {
-            int X = x / 3 - 1, Y = y / 3 - 1, best = 99;
-            u32 c = 0;
-            if (X >= 0 && Y >= 0 && X < s->w && Y < s->h) c = s->px[Y * s->w + X];
-            for (int j = -1; !(c >> 24) && j <= 1; j++) /* colour under transparent edges, for filtering */
-                for (int i = -1; i <= 1; i++) {
-                    int u = X + i, v = Y + j;
-                    if (u < 0 || v < 0 || u >= s->w || v >= s->h || !s->px[v * s->w + u] || i * i + j * j >= best) continue;
-                    best = i * i + j * j;
-                    c = s->px[v * s->w + u] & 0xffffff;
-                }
-            t[y * w + x] = c;
-        }
+    u32 *t = enlarged(s);
     s->tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, w, h);
     if (s->tex) {
         SDL_UpdateTexture(s->tex, NULL, t, w * 4);
@@ -874,6 +921,38 @@ static SDL_Texture *texture(SDL_Renderer *ren, Sprite *s)
     free(t);
     return s->tex;
 }
+#ifdef A_DEPTH
+/* The same without the pixels that are behind something, NULL if there are none.
+ * The game compares the distance of the ball with that of every pixel of the table. */
+static SDL_Texture *visible_part(SDL_Renderer *ren, const Item *t)
+{
+    static SDL_Texture *tex[2 * NBALL];
+    static int next;
+    const Sprite *s = t->s;
+    int w = (s->w + 2) * 3, h = (s->h + 2) * 3, hidden = 0;
+    u32 map = M32(A_DEPTH);
+    if (!t->depth || !map || w > 96 || h > 96) return NULL;
+    u32 *px = enlarged(s);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            int u = (int)floor(t->x + (s->x - 1 + (x + .5) / 3) * t->scale), v = (int)floor(t->y + (s->y - 1 + (y + .5) / 3) * t->scale);
+            if (u < 0 || v < 0 || u >= SCR_W || v >= SCR_H || (i16)M16(map + (u32)(v * SCR_W + u) * 2) > t->depth) continue;
+            hidden += px[y * w + x] >> 24 != 0;
+            px[y * w + x] &= 0xffffff;
+        }
+    SDL_Texture **x = &tex[next];
+    if (hidden) {
+        next = (next + 1) % (2 * NBALL);
+        if (!*x && (*x = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, 96, 96))) {
+            SDL_SetTextureBlendMode(*x, SDL_BLENDMODE_BLEND);
+            SDL_SetTextureScaleMode(*x, SDL_ScaleModeLinear);
+        }
+        if (*x) SDL_UpdateTexture(*x, &(SDL_Rect){0, 0, w, h}, px, w * 4);
+    }
+    free(px);
+    return hidden ? *x : NULL;
+}
+#endif
 static void render_flipper(SDL_Renderer *ren, SDL_Rect r, double k, int i)
 {
     static const int tri[6] = {0, 1, 2, 2, 1, 3};
@@ -913,6 +992,10 @@ void enh_render(SDL_Renderer *ren, SDL_Rect r)
         Sprite *s = t->s;
         SDL_FRect d = {(float)(r.x + (t->x + (s->x - 1) * t->scale) * k), (float)(r.y + (t->y + (s->y - 1) * t->scale) * k),
                        (float)((s->w + 2) * t->scale * k), (float)((s->h + 2) * t->scale * k)};
+#ifdef A_DEPTH
+        SDL_Texture *part = visible_part(ren, t);
+        if (part) { SDL_RenderCopyF(ren, part, &(SDL_Rect){0, 0, (s->w + 2) * 3, (s->h + 2) * 3}, &d); continue; }
+#endif
         SDL_RenderCopyF(ren, texture(ren, s), NULL, &d);
     }
     SDL_RenderSetClipRect(ren, NULL);
@@ -1015,4 +1098,5 @@ void enh_panel(u32 *out)
             if (best <= 5) out[y * SCR_W + x] = best <= 2 ? 0xe0000000 : 0x80000000;
         }
 }
+#endif
 #endif

@@ -15,6 +15,8 @@ static int vk_config(const char *key, int def)
 {
 #ifdef ULTRA_PINBALL
     int r = (int)M32(strstr(key, "NUDGE") ? A_NUDGE_KEY : strstr(key, "PLUNGER") ? A_PLUNGER_KEY : A_FLIPPER_KEYS + 4 * (key[0] == 'R'));
+#elif defined TB_ENGINE
+    int r = tb_key(key, def);
 #else
     char d[16], v[16];
     snprintf(d, sizeof d, "%d", def);

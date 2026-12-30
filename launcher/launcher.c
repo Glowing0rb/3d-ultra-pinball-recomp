@@ -26,8 +26,10 @@ static const struct { const char *title, *year, *program, *sub, *data; Uint32 co
     {"3-D Ultra Pinball", "1995", "ultrapinball", "ultrapinball/", "game-ultrapinball", 0x4090e0},
     {"Creep Night", "1996", "creepnight", "creepnight/", "game-creepnight", 0x9050c0},
     {"The Lost Continent", "1997", "lostcontinent", "lostcontinent/", "game-lostcontinent", 0x50a040},
+    {"NASCAR Pinball", "1998", "nascar", "nascar/", "game-nascar", 0xe0c030},
+    {"Thrillride", "2000", "thrillride", "thrillride/", "game-thrillride", 0xe06030},
 };
-#define NGAMES 3
+#define NGAMES 5
 
 static SDL_Window *win;
 static SDL_Renderer *ren;
@@ -96,6 +98,7 @@ static void push(int id, int x, int y, int w, const char *label)
 enum { P_MAIN, P_FILES, P_CONFIRM, P_BUILD, P_SETTINGS, P_MESSAGE };
 enum { B_PLAY = 100, B_SETUP = 200, B_ADD = 300, B_SETTINGS, B_QUIT, B_OK, B_BACK, B_CANCEL, B_OPTION = 400, B_FILE = 1000 };
 static int page, back_to, setup_game = -1;
+static int only_play; /* nothing to build with: show only the games that are there */
 static char root[1024], base[1024], source[1024], message[1600], message_title[64];
 
 static void go(int p, int select) { page = p, sel = select, dirty = 1; }
@@ -347,10 +350,10 @@ static void poll_play(void)
 
 /* ---- Settings */
 static const struct { const char *key, *label; int def; const char *help[2]; } options[] = {
-    {"FrameRate", "Frame rate", 0, {"Higher frame rates smooth the movement of the balls.", "The speed of the game stays the same."}},
+    {"FrameRate", "Frame rate", 0, {"Higher frame rates smooth the movement of the balls.", "Not yet in NASCAR Pinball and Thrillride."}},
     {"VSync", "VSync", 0, {"Waits for the screen, against torn images.", "Only together with a higher frame rate."}},
     {"FramePhysics", "Physics per image", 0, {"Flippers and balls react without delay.", "Only together with a higher frame rate."}},
-    {"Widescreen", "Widescreen", 0, {"Shows scores and messages on the table instead of below it.", "The Lost Continent continues the picture at the sides."}},
+    {"Widescreen", "Widescreen", 0, {"Shows scores and messages on the table instead of below it.", "Not yet in NASCAR Pinball and Thrillride."}},
     {"Fullscreen", "Fullscreen", 1, {"Start the games in fullscreen. F11 changes it while playing.", ""}},
     {"Smooth", "Smooth scaling", 1, {"Even pixels at every window size.", "Off: sharp, but pixels can differ in size."}},
 };
@@ -557,27 +560,36 @@ static void path_text(int x, int y, int cols, Uint32 c, const char *s)
 static void draw(void)
 {
     char p[1300], v[40];
+    int list[NGAMES], n = 0;
     for (int y = 0; y < H; y++) rect(0, y, W, 1, (Uint32)(16 + y * 14 / H) << 16 | (Uint32)(20 + y * 16 / H) << 8 | (Uint32)(36 + y * 28 / H));
     nbt = 0;
     const char *hint = "Arrows/D-pad: select   Enter/A: OK   Esc/B: back   F11: fullscreen";
     switch (page) {
     case P_MAIN:
         text(24, 16, ORANGE, "3-D Ultra Pinball - Launcher");
-        for (int g = 0; g < NGAMES; g++) {
-            int y = 48 + g * 88, have = find_game(g, p, sizeof p);
-            rect(24, y, W - 48, 76, 0x202838);
-            frame(24, y, W - 48, 76, 0x404a60);
-            ball(66, y + 38, 26, have ? games[g].color : 0x505868);
-            text(112, y + 18, have ? WHITE : GREY, "%s", games[g].title);
-            text(112, y + 40, have ? GREEN : DIM, have ? "%s   ready to play" : "%s   not set up yet", games[g].year);
-            if (have) {
-                push(B_PLAY + g, 376, y + 26, 104, "Play");
-                push(B_SETUP + g, 492, y + 26, 104, "Rebuild");
-            } else push(B_SETUP + g, 376, y + 26, 220, "Choose original files...");
+        for (int g = 0; g < NGAMES; g++) if (!only_play || find_game(g, p, sizeof p)) list[n++] = g;
+        for (int i = 0; i < n; i++) {
+            int g = list[i], have = find_game(g, p, sizeof p), step = n <= 3 ? 88 : 264 / n, h = step - (n <= 3 ? 12 : 6), y = 48 + i * step;
+            rect(24, y, W - 48, h, 0x202838);
+            frame(24, y, W - 48, h, 0x404a60);
+            ball(66, y + h / 2, h > 60 ? 26 : h / 2 - 4, have ? games[g].color : 0x505868);
+            text(112, y + h / 2 - 19, have ? WHITE : GREY, "%s", games[g].title);
+            text(112, y + h / 2 + 2, have ? GREEN : DIM, only_play ? "%s" : have ? "%s   ready to play" : "%s   not set up yet", games[g].year);
+            if (only_play) push(B_PLAY + g, 460, y + h / 2 - 12, 136, "Play");
+            else if (have) {
+                push(B_PLAY + g, 376, y + h / 2 - 12, 104, "Play");
+                push(B_SETUP + g, 492, y + h / 2 - 12, 104, "Rebuild");
+            } else push(B_SETUP + g, 376, y + h / 2 - 12, 220, "Choose original files...");
         }
-        push(B_ADD, 24, 324, 220, "Add from CD image...");
-        push(B_SETTINGS, 256, 324, 220, "Settings for all games");
+        if (!n) paragraph(24, 64, 74, WHITE, "There are no games next to the launcher. To build games from the original files, keep the launcher in the project folder with build.py.");
+        if (!only_play) push(B_ADD, 24, 324, 220, "Add from CD image...");
+        push(B_SETTINGS, only_play ? 24 : 256, 324, 220, "Settings for all games");
         push(B_QUIT, 488, 324, 128, "Quit");
+        if (!button(sel) && nbt) { /* the first game */
+            sel = bt[0].id, dirty = 1;
+            draw();
+            return;
+        }
         break;
     case P_FILES: {
         text(24, 16, ORANGE, "Choose the CD image (.iso, .bin) or the folder of the game");
@@ -747,7 +759,9 @@ int main(int argc, char **argv)
     SDL_free(b);
     for (char *c = base; *c; c++) if (*c == '\\') *c = '/';
     /* The project folder is one of the folders above */
-    snprintf(root, sizeof root, "%s", base);
+    char mark[1100];
+    snprintf(mark, sizeof mark, "%splay-only", base); /* written by bundle.py */
+    snprintf(root, sizeof root, "%s", is_file(mark) ? "" : base);
     for (int i = 0; i < 5 && root[0]; i++) {
         char p[1100];
         snprintf(p, sizeof p, "%sbuild.py", root);
@@ -757,6 +771,7 @@ int main(int argc, char **argv)
         char *s = i < 4 ? strrchr(root, '/') : NULL;
         if (s) s[1] = 0; else root[0] = 0;
     }
+    only_play = !root[0];
 
     SDL_DisplayMode dm;
     int k = 1;

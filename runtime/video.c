@@ -1,6 +1,14 @@
 /* Display via SDL_Renderer, event loop, script tests */
 #include "rt.h"
+#if defined LOST_CONTINENT || defined TB_ENGINE
+#define WHOLE_SCREEN /* no status panel */
+#endif
 
+#ifdef TB_ENGINE
+#define STEPS 0
+#else
+#define STEPS M32(A_STEP)
+#endif
 u32 g_fb[SCR_W * SCR_H];
 int g_dirty = 1;
 SDL_Window *g_win;
@@ -10,7 +18,7 @@ static int fs, bigk;
 static u32 last;
 static int wide;     /* the last image showed the table only */
 static int win_wide; /* the window was sized for the widescreen table */
-#ifdef LOST_CONTINENT
+#ifdef WHOLE_SCREEN
 static int wide_width(int h) { return h * 16 / 9; }
 #else
 static SDL_Texture *panel;
@@ -40,7 +48,7 @@ void video_init(int fullscreen)
         bigk = 3;
         big = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_TARGET, SCR_W * bigk, SCR_H * bigk);
     }
-#ifndef LOST_CONTINENT
+#ifndef WHOLE_SCREEN
     panel = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, SCR_W, PANEL_H);
     SDL_SetTextureBlendMode(panel, SDL_BLENDMODE_BLEND);
 #endif
@@ -113,7 +121,7 @@ static u32 *compose(void)
     overlay_draw(px);
     return px;
 }
-#ifndef LOST_CONTINENT
+#ifndef WHOLE_SCREEN
 /* The status panel at 3/4 size: scores in the corners, balls or a message in the middle */
 static void draw_panel(SDL_Rect r)
 {
@@ -220,12 +228,12 @@ void video_present(int force)
     }
     SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
     SDL_RenderClear(ren);
-#ifdef LOST_CONTINENT
+#ifdef WHOLE_SCREEN
     if (g_wide && r.x > 0) draw_sides(r);
 #endif
     SDL_RenderCopy(ren, s, &src, &r);
     enh_render(ren, r);
-#ifndef LOST_CONTINENT
+#ifndef WHOLE_SCREEN
     if (wide) draw_panel(r);
 #endif
     if (shot_path[0]) save_window();
@@ -277,7 +285,7 @@ void script_step(void)
         else if (!strcmp(c, "winshot")) { snprintf(shot_path, sizeof shot_path, "%s", a); g_dirty = 1; }
         else if (!strcmp(c, "size")) { SDL_SetWindowSize(g_win, x, y); g_dirty = 1; }
         else if (!strcmp(c, "poke")) { unsigned ad = 0, v = 0; if (sscanf(a, "%x %u", &ad, &v) == 2 && ad < GUEST_SIZE - 4) M32(ad) = v; }
-        else if (!strcmp(c, "log")) rt_log("Script: %s (time %u, step %u, frames %u)", a, ticks(), M32(A_STEP), g_frames);
+        else if (!strcmp(c, "log")) rt_log("Script: %s (time %u, step %u, frames %u)", a, ticks(), STEPS, g_frames);
         else if (!strcmp(c, "cursor")) rt_log("Cursor %s: %x", a, user_cursor());
         else if (!strcmp(c, "controls")) nav_dump(a);
         else if (!strcmp(c, "press")) {
