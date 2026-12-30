@@ -163,6 +163,15 @@ the options in the launcher, with *F10 → Display options* in a game, or in `PO
   The tables of The Lost Continent have no status panel and already fill a 4:3 screen, so nothing
   is removed there. Instead, the picture continues at the sides: mirrored, blurred and darker.
 
+## Vibration
+
+Off by default and available in all games: set it to weak, medium or strong in the launcher, in the
+menu of a game (*F10* / *Start*) or as `Vibration=0` to `3` in `PORT.INI`. The gamepad then reacts to
+the flippers, to nudging and to whatever the ball bounces off: how strong depends on the speed the
+ball loses or gains, so bumpers feel different from walls. It works without sound as well and
+pauses while you play with the keyboard. On the Steam Deck, vibration also has to be switched on in
+the controller settings of Steam.
+
 ## Options
 
 `--window`, `--fullscreen`, or a data folder as an argument. Saved games, high scores,
@@ -170,7 +179,7 @@ settings and `log.txt` are stored in `%APPDATA%\CreepNight` on Windows,
 `~/.local/share/CreepNight` on Linux and `~/Library/Application Support/CreepNight` on macOS;
 for the other games the folder is called `UltraPinball`, `LostContinent`, `NascarPinball` or `Thrillride`.
 The last two keep there in `REGISTRY.INI` what the originals wrote to the registry. `PORT.INI`, with
-`Fullscreen=0/1`, `Smooth=0/1` and the display options above in its `[Port]` section, is shared by
+`Fullscreen=0/1`, `Smooth=0/1`, `Vibration` and the display options above in its `[Port]` section, is shared by
 all games and lies in the folder `UltraPinballPorts` beside them. The first start takes over the
 settings of an older version. High scores are saved right after they are entered.
 

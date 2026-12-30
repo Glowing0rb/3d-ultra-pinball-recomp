@@ -110,6 +110,7 @@ void hook_move_restart(void);
 void hook_move_rail(void);
 void hook_move_forces(void);
 void hook_move_rest(void);
+void hook_sound(void);
 
 typedef struct { u32 addr; void (*fn)(void); } rt_func;
 typedef struct { u32 iat; const char *name; void (*fn)(void); } rt_import;

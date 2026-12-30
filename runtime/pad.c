@@ -8,6 +8,7 @@ static u32 last;
 
 void pad_init(void)
 {
+    rumble_init();
     for (int i = 0; i < SDL_NumJoysticks(); i++) if (SDL_IsGameController(i) && SDL_GameControllerOpen(i)) { used = 1; nav_gamepad(); }
 }
 /* Key set in the game: 3-D Ultra Pinball keeps it in memory, the others in an INI file */
@@ -39,6 +40,7 @@ static void key(int slot, int k, int down)
 {
     if (held[slot]) { user_key(held[slot], 0); held[slot] = 0; }
     if (down && k) user_key(held[slot] = pad_game_key(k), 1);
+    if (down && (k == PK_NUDGE_LEFT || k == PK_NUDGE || k == PK_NUDGE_RIGHT)) rumble_nudge();
 }
 static void click(int down)
 {
@@ -154,6 +156,9 @@ void pad_update(void)
 {
     u32 t = SDL_GetTicks(), dt = t - last;
     last = t;
+#ifdef TB_ENGINE
+    rumble_step(); /* called more often than there are steps */
+#endif
     nav_update();
     int menu = nav_in_menu(), sx = ax, sy = ay;
     if (menu) { repeat(); sx = rx, sy = ry; } /* there the right stick moves the pointer */

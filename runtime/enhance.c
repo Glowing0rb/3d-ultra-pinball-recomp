@@ -93,6 +93,7 @@ void hook_balls_done(void)
     memcpy(prev, cur, sizeof prev);
     read_balls();
     have_balls = 1;
+    rumble_step();
 }
 void hook_wait(void)
 {
@@ -108,7 +109,7 @@ void hook_wait_done(void)
     waiting = 0;
 }
 /* The next loop may be on another table */
-void hook_loop_end(void) { in_loop = waiting = have_balls = 0, flush = 1; user_keys_taken(); parts_end(); }
+void hook_loop_end(void) { in_loop = waiting = have_balls = 0, flush = 1; user_keys_taken(); parts_end(); rumble_reset(); }
 
 #ifdef ULTRA_PINBALL
 /* Windows with a title and a menu bar left only 423 lines for the table on a screen of 640x480,
@@ -381,6 +382,7 @@ static void physics_until(int percent)
     done = percent;
     part = 100;
     busy = early = 0;
+    rumble_step();
 }
 
 /* ---- Inside the physics function */

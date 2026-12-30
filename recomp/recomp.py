@@ -58,6 +58,7 @@ CREEP_NIGHT = {
     0x418d99: 'hook_move_restart',
     0x418e55: 'hook_move_restart',
     0x41a045: 'hook_move_rail',
+    0x40c1b0: 'hook_sound',     # plays a sound effect
     0x404c71: 'hook_move_forces',
     0x404d15: 'hook_move_rest',
 }
@@ -83,6 +84,7 @@ ULTRA_PINBALL = {
     0x435837: 'hook_move_restart',
     0x4358fc: 'hook_move_restart',
     0x4366b9: 'hook_move_rail',
+    0x436951: 'hook_sound',
     0x42cf26: 'hook_move_forces',
     0x42cf9d: 'hook_move_rest',
 }
@@ -113,12 +115,13 @@ LOST_CONTINENT = {
     0x41b39d: 'hook_move_restart',
     0x41b451: 'hook_move_restart',
     0x41c5d7: 'hook_move_rail',
+    0x40e375: 'hook_sound',
     0x4073af: 'hook_move_forces',
     0x407455: 'hook_move_rest',
 }
 GAMES['67b6fe08be195b5d2d9ccd912f1170bf104b3d040b80806f363e5b53ccd5c899'] = LOST_CONTINENT
-GAMES['62acae55ed42456d83ff55c6cace8ca073b231a039a8ea73f6749abd91574f8e'] = NASCAR = {}
-GAMES['8c344e2d49ffa44669841f007b4d59de4e6c87b8a5216a704666610720d3ed5e'] = THRILLRIDE = {}
+GAMES['62acae55ed42456d83ff55c6cace8ca073b231a039a8ea73f6749abd91574f8e'] = NASCAR = {0x41a4f0: 'hook_sound'}
+GAMES['8c344e2d49ffa44669841f007b4d59de4e6c87b8a5216a704666610720d3ed5e'] = THRILLRIDE = {0x427cb0: 'hook_sound'}
 HOOKS = {}
 DLL_BASE = 0x910000                 # libraries follow the stack, each at an address of its own
 

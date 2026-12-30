@@ -100,3 +100,8 @@ void port_rate_text(int fps, char *out, size_t n)
     if (fps > 0) snprintf(out, n, "up to %d fps", fps);
     else snprintf(out, n, "%s", fps ? "unlimited" : "original (40 fps)");
 }
+const char *port_rumble_text(int level)
+{
+    static const char *const t[] = {"off", "weak", "medium", "strong"};
+    return t[level < 0 ? 0 : level > 3 ? 3 : level];
+}

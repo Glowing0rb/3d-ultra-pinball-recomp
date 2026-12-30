@@ -13,7 +13,7 @@
 #define MAXI 128
 typedef struct { char t[96]; int kind; /* 0 text, 1 selectable, 2 greyed */ int val, check; } Row;
 static Row row[MAXI];
-static int nrow, sel, top_, open_, result, first_sel, dir;
+static int nrow, sel, top_, open_, result, first_sel, first_top, dir;
 static char title_[96];
 
 #define text(px, x, y, s, c) overlay_text(px, SCR_W, SCR_H, x, y, s, c)
@@ -104,11 +104,11 @@ static int modal(const char *title)
     u32 t0 = SDL_GetTicks();
     int cur = SDL_ShowCursor(SDL_QUERY);
     snprintf(title_, sizeof title_, "%s", title);
-    sel = -1, top_ = 0, result = -1;
+    sel = -1, top_ = first_top, result = -1;
     for (int i = 0; i < nrow && sel < 0; i++) if (row[i].kind == 1) sel = i;
     if (sel < 0) sel = 0;
     if (first_sel > sel && first_sel < nrow) sel = first_sel;
-    first_sel = 0;
+    first_sel = first_top = 0;
     open_ = 1, g_dirty = 1;
     SDL_ShowCursor(SDL_ENABLE);
     audio_pause(1);
@@ -197,22 +197,31 @@ void overlay_toggle(void)
 #ifdef TB_ENGINE
     send_msg(main_hwnd(), 0x116, 0, 0); /* WM_INITMENU: the game updates what can be chosen */
 #endif
-    nrow = 0;
-    for (int i = 0; i < g_nmenu; i++) {
-        menu_item *m = &g_menu[i];
-        /* window mode and Windows help are handled by the port */
-        if (m->id == 112 || m->id == 113 || m->id == 111 || (!m->popup && !m->text[0])) continue;
-        if (m->popup && i + 1 < g_nmenu && g_menu[i + 1].id == 112) continue;
-        if (m->popup) add(0, 0, 0, m->text);
-        else add(m->flags & 3 ? 2 : 1, m->id, m->flags & 8, m->text);
-    }
-    add(0, 0, 0, "Port");
-    add(1, 9001, 0, "Fullscreen / window");
+    char b[96];
+    int r;
+    for (;;) {
+        nrow = 0;
+        for (int i = 0; i < g_nmenu; i++) {
+            menu_item *m = &g_menu[i];
+            /* window mode and Windows help are handled by the port */
+            if (m->id == 112 || m->id == 113 || m->id == 111 || (!m->popup && !m->text[0])) continue;
+            if (m->popup && i + 1 < g_nmenu && g_menu[i + 1].id == 112) continue;
+            if (m->popup) add(0, 0, 0, m->text);
+            else add(m->flags & 3 ? 2 : 1, m->id, m->flags & 8, m->text);
+        }
+        add(0, 0, 0, "Port");
+        add(1, 9001, 0, "Fullscreen / window");
 #ifndef TB_ENGINE /* nothing to choose there yet */
-    add(1, 9003, 0, "Display options");
+        add(1, 9003, 0, "Display options");
 #endif
-    add(1, 9002, 0, "Show controls");
-    int r = modal(GAME_TITLE " - Menu");
+        snprintf(b, sizeof b, "Vibration              < %s >", port_rumble_text(g_rumble));
+        add(1, OPTION, 0, b);
+        add(1, 9002, 0, "Show controls");
+        r = modal(GAME_TITLE " - Menu");
+        if (r != OPTION) break;
+        rumble_change(dir);
+        first_sel = sel, first_top = top_;
+    }
     if (r == 9001) video_toggle_fullscreen();
     else if (r == 9002) overlay_help();
     else if (r == 9003) overlay_display();

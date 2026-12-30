@@ -109,6 +109,12 @@ void pad_unused(void);
 void pad_init(void);
 void pad_event(const SDL_Event *e);
 void pad_update(void);
+extern int g_rumble;     /* vibration, see rumble.c */
+void rumble_init(void);
+void rumble_change(int d);
+void rumble_reset(void);
+void rumble_step(void);
+void rumble_nudge(void);
 
 /* ---- Optional improvements (enhance.c) */
 extern int g_fps, g_vsync, g_wide, g_parts;

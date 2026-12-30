@@ -356,12 +356,24 @@ static const struct { const char *key, *label; int def; const char *help[2]; } o
     {"Widescreen", "Widescreen", 0, {"Shows scores and messages on the table instead of below it.", "Not yet in NASCAR Pinball and Thrillride."}},
     {"Fullscreen", "Fullscreen", 1, {"Start the games in fullscreen. F11 changes it while playing.", ""}},
     {"Smooth", "Smooth scaling", 1, {"Even pixels at every window size.", "Off: sharp, but pixels can differ in size."}},
+    {"Vibration", "Vibration", 0, {"The gamepad reacts to flippers, bumpers, hits and nudging.", ""}},
 };
 #define NOPT ((int)(sizeof options / sizeof *options))
+/* Lets the new strength be felt */
+static void shake(int level)
+{
+    Uint16 k = (Uint16)(level == 3 ? 39000 : level * 13000);
+    for (int i = 0; i < SDL_NumJoysticks(); i++) {
+        SDL_GameController *c = SDL_IsGameController(i) ? SDL_GameControllerFromInstanceID(SDL_JoystickGetDeviceInstanceID(i)) : NULL;
+        if (c) SDL_GameControllerRumble(c, k, k, 150);
+    }
+}
 static void change(int i, int d)
 {
     int v = port_int(options[i].key, options[i].def);
-    port_set_int(options[i].key, i ? !v : port_rate(v, d));
+    int rumble = !strcmp(options[i].key, "Vibration");
+    port_set_int(options[i].key, rumble ? (v + d + 4) & 3 : i ? !v : port_rate(v, d));
+    if (rumble) shake((v + d + 4) & 3);
     dirty = 1;
 }
 
@@ -658,17 +670,18 @@ static void draw(void)
         int fps = port_int("FrameRate", 0);
         text(24, 16, ORANGE, "Settings for all games");
         for (int i = 0; i < NOPT; i++) {
-            int y = 56 + i * 30, s = sel == B_OPTION + i, val = port_int(options[i].key, options[i].def);
+            int y = 54 + i * 28, s = sel == B_OPTION + i, val = port_int(options[i].key, options[i].def);
             add(B_OPTION + i, 24, y, W - 48, 26, 1);
             if (s) rect(24, y, W - 48, 26, 0x805010);
             text(36, y + 5, (i == 1 || i == 2) && !fps ? DIM : WHITE, "%s", options[i].label);
-            if (i) snprintf(v, sizeof v, "%s", val ? "on" : "off");
+            if (!strcmp(options[i].key, "Vibration")) snprintf(v, sizeof v, "%s", port_rumble_text(val));
+            else if (i) snprintf(v, sizeof v, "%s", val ? "on" : "off");
             else port_rate_text(val, v, sizeof v);
             text(236, y + 5, SAND, "<");
             text(320 - 4 * length(v), y + 5, WHITE, "%s", v);
             text(396, y + 5, SAND, ">");
         }
-        if (sel >= B_OPTION && sel < B_OPTION + NOPT) for (int k = 0; k < 2; k++) text(36, 252 + k * 19, GREY, "%s", options[sel - B_OPTION].help[k]);
+        if (sel >= B_OPTION && sel < B_OPTION + NOPT) for (int k = 0; k < 2; k++) text(36, 258 + k * 19, GREY, "%s", options[sel - B_OPTION].help[k]);
         push(B_BACK, 24, 324, 160, "Back");
         text(200, 328, GREY, "Also in each game: F10 / Start, Display options");
         break;
