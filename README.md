@@ -40,7 +40,7 @@ recognizes the game by the SHA-256 checksum of its program and accepts only thes
 
 | Game | Program | Result |
 |---|---|---|
-| Creep Night | `PINBALL2.EXE` (1.0, English) | `dist/<system>/creepnight` |
+| Creep Night | `PINBALL2.EXE` (1.0, English) | `dist/creepnight/<system>/creepnight` |
 | 3-D Ultra Pinball | `PINBALL.EXE` (English) | `dist/ultrapinball/<system>/ultrapinball` |
 | The Lost Continent | `PINBALL3.EXE` (English) | `dist/lostcontinent/<system>/lostcontinent` |
 
@@ -56,7 +56,7 @@ fixed addresses in the program, so another version needs its own support. To che
 
 `<system>` is `windows` (where the program ends in `.exe`), `linux` or `macos`. Any supported
 system can build for all three. All games can be built side by side. Keep the whole folder
-together; you can move it anywhere. **`dist/`, `game*/`, `generated*/` and `build/` contain
+together; you can move it anywhere. **`dist/`, `game-*/`, `generated-*/` and `build/` contain
 original game content or code derived from it. Do not redistribute them.**
 
 ### Downloads
@@ -78,9 +78,8 @@ already built the same targets.
 
 ### Steam Deck
 
-Build in desktop mode or copy the `linux` folder from `dist/`, then use *Add a Game → Add a
-Non-Steam Game* in Steam and select the launcher, `creepnight`,
-`ultrapinball` or `lostcontinent`. Do not enable Proton.
+Build in desktop mode or copy `dist/` over, then use *Add a Game → Add a Non-Steam Game* in
+Steam and select the launcher, `creepnight`, `ultrapinball` or `lostcontinent`. Do not enable Proton.
 
 ### macOS (experimental)
 
@@ -88,10 +87,10 @@ Non-Steam Game* in Steam and select the launcher, `creepnight`,
 Apple silicon and Intel Macs with macOS 11 or newer.
 
     python3 build.py CD.iso
-    dist/macos/creepnight
+    dist/creepnight/macos/creepnight
 
-The paths here are those of Creep Night. If you built it on another system and copied `dist/macos` over, macOS may refuse to start it.
-Run this once in the copied folder:
+The paths here are those of Creep Night. If you built it on another system and copied
+`dist/creepnight/macos` over, macOS may refuse to start it. Run this once in the copied folder:
 
     chmod +x creepnight
     xattr -dr com.apple.quarantine .
@@ -161,7 +160,7 @@ settings of an older version. High scores are saved right after they are entered
 ## How it works
 
 1. `recomp/recomp.py` finds all functions of the EXE with the help of its relocation table
-   and translates each x86 instruction to C (`generated/`). The Lost Continent keeps the rules of
+   and translates each x86 instruction to C (`generated-*/`). The Lost Continent keeps the rules of
    its tables in 15 DLLs; they are translated together with the EXE, each at an address of its own.
 2. `runtime/` replaces the parts of Win32, GDI, DirectSound, MCI and the HMI sound library that
    the games use with SDL2, a MIDI synthesizer (TinySoundFont) and decoders for Cinepak,
@@ -171,7 +170,7 @@ settings of an older version. High scores are saved right after they are entered
 
 `recomp/selftest.py` compares the translated instructions with a CPU emulator. It needs the
 Python packages `unicorn`, `capstone` and `pefile`:
-`python recomp/selftest.py game/PINBALL2.EXE build/selftest <absolute path to zig> 0/4`
+`python recomp/selftest.py game-creepnight/PINBALL2.EXE build/selftest <absolute path to zig> 0/4`
 
 ## Third-party components
 

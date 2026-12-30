@@ -24,7 +24,7 @@ enum { ORANGE = 0xffa020, SAND = 0xe0b060, WHITE = 0xffffff, GREY = 0x9098a8, DI
 
 static const struct { const char *title, *year, *program, *sub, *data; Uint32 color; } games[] = {
     {"3-D Ultra Pinball", "1995", "ultrapinball", "ultrapinball/", "game-ultrapinball", 0x4090e0},
-    {"Creep Night", "1996", "creepnight", "", "game", 0x9050c0},
+    {"Creep Night", "1996", "creepnight", "creepnight/", "game-creepnight", 0x9050c0},
     {"The Lost Continent", "1997", "lostcontinent", "lostcontinent/", "game-lostcontinent", 0x50a040},
 };
 #define NGAMES 3

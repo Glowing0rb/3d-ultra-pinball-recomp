@@ -7,7 +7,7 @@ macOS from your own copy of the game. The script recognizes which of the three i
 
 Contains no original game data. Needs only Python 3.9+ and, on the first run,
 internet access: compiler (Zig), SDL2, Python modules and a soundfont are downloaded
-to toolchain/dl/ and checked against pinned hashes. The result in dist/<system>/ (Creep Night),
+to toolchain/dl/ and checked against pinned hashes. The result in dist/creepnight/<system>/,
 dist/ultrapinball/<system>/ or dist/lostcontinent/<system>/ is for your own use only, because it
 contains the translated game.
 """
@@ -54,14 +54,13 @@ class Game:
     def __init__(self, title, exe, sha, files, program, sub, flags):
         self.title, self.exe, self.sha, self.files, self.program, self.flags = title, exe, sha, files, program, flags
         self.sub = sub                                       # folder below build/ and dist/
-        suffix = "-" + sub if sub else ""
-        self.data, self.generated = "game" + suffix, "generated" + suffix
+        self.data, self.generated = "game-" + sub, "generated-" + sub
 
 
 GAMES = [
     Game("3-D Ultra Pinball: Creep Night", "PINBALL2.EXE", "58385331077c0f3949e5b6320a8079e15af02d95002ab3dd4670c96e6ff9af54",
          ["PINBALL2.EXE", "RESOURCE.001", "RESOURCE.MAP", "INTRO1.AVI", "INTRO2.AVI", "FINAL1.AVI", "FINAL2.AVI"],
-         "creepnight", "", []),
+         "creepnight", "creepnight", []),
     Game("3-D Ultra Pinball", "PINBALL.EXE", "4e675a78ba3aa5dc11d5f85f494e4beaefc7f2ea7b85f5f0ab9dc6264946696b",
          ["PINBALL.EXE", "RESOURCE.001", "RESOURCE.002", "RESOURCE.MAP", "SHELL/UPB.AVI", "SHELL/FINALE.AVI"],
          "ultrapinball", "ultrapinball", ["-DULTRA_PINBALL"]),
