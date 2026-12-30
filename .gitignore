@@ -1,0 +1,10 @@
+# Original game data and anything derived from it must NEVER enter the repository
+*.iso
+/game/
+/generated/
+/build/
+/dist/
+/toolchain/
+__pycache__/
+*.bin
+*.cue

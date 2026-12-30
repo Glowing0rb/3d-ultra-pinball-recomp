@@ -1,0 +1,94 @@
+/* Shared interfaces of the runtime layer (Win32 subset on SDL2). */
+#pragma once
+#include "cpu.h"
+#define SDL_MAIN_HANDLED
+#include <SDL.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+/* ---- Calling convention: arguments are on the guest stack */
+#define ARG(n) M32(R.esp + 4 + 4 * (n))
+#define RET(n, v) do { u32 rv_ = (u32)(v); R.esp += 4 + 4 * (n); R.eax = rv_; return; } while (0)
+#define HLE(name) void hle_##name(void)
+#define GSTR(a) ((char *)GP(a))
+
+u32 call_guest(u32 addr, int n, const u32 *args);
+u32 rt_register(const char *name, void (*fn)(void)); /* returns a pseudo address */
+u32 galloc(u32 size);
+void gfree(u32 addr);
+void rt_log(const char *fmt, ...);
+void rt_exit(int code);
+void rt_fatal(const char *fmt, ...);
+extern int g_trace;
+extern u32 g_last_error;
+
+/* ---- Paths */
+extern char g_data_dir[1024], g_user_dir[1024], g_sf2_path[1024];
+#define GUEST_DIR "C:\\GAME"
+FILE *guest_open(const char *guest_path, int write, int create);
+int guest_resolve(const char *guest_path, char *out, size_t n, int write);
+void ini_get(const char *file, const char *sec, const char *key, const char *def, char *out, int n);
+void ini_set(const char *file, const char *sec, const char *key, const char *val);
+
+/* ---- Screen / windows */
+#define SCR_W 640
+#define SCR_H 480
+extern u32 g_fb[SCR_W * SCR_H];
+extern int g_dirty;
+extern SDL_Window *g_win;
+void video_init(int fullscreen);
+void video_toggle_fullscreen(void);
+void video_present(int force);
+void video_map_mouse(int x, int y, int *lx, int *ly);
+void video_warp(int lx, int ly);
+void video_save_bmp(const char *path);
+void overlay_draw(u32 *px);
+void overlay_toggle(void);
+void overlay_text(u32 *px, int pw, int ph, int x, int y, const char *s, u32 c);
+void overlay_help(void);
+void overlay_nav(int dx, int dy, int ok, int back);
+int overlay_pick_file(const char *title, const char *ext, int save, char *out, int n);
+
+void sys_pump(void);  /* SDL events, timers, script test */
+void sys_yield(void); /* timers + display during long computations */
+u32 ticks(void);
+void ticks_skip(u32 ms); /* exclude pauses (menu) from game time */
+void script_step(void);
+void timers_run(void);
+extern int g_cs_depth;
+void post_msg(u32 hwnd, u32 msg, u32 wp, u32 lp);
+u32 send_msg(u32 hwnd, u32 msg, u32 wp, u32 lp);
+u32 main_hwnd(void);
+void user_sdl_event(const SDL_Event *e);
+void user_key(int vk, int down);
+void user_mouse(int msg, int x, int y);
+void user_cursor_pos(int *x, int *y);
+u32 user_cursor(void);
+void user_command(u32 id);
+void user_char(int c);
+u32 create_plain_window(u32 parent, int w, int h);
+void destroy_window(u32 h);
+int window_size(u32 h, int *w, int *h_);
+void window_blit32(u32 h, const u32 *px, int w, int hh);
+typedef struct { char text[64]; u32 id; int flags; int level; int popup; } menu_item;
+extern menu_item g_menu[96];
+extern int g_nmenu;
+void pad_init(void);
+void pad_event(const SDL_Event *e);
+void pad_update(void);
+int vk_config(const char *key, int def);
+
+/* ---- Audio / video */
+void audio_init(void);
+void audio_shutdown(void);
+void audio_pause(int on);
+int midi_open(const char *guest_path);
+void midi_play(void);
+void midi_stop(void);
+void midi_close(void);
+int midi_playing(void);
+void midi_volume(float v);
+typedef struct { i16 *pcm; int frames, rate, ch; int playing; double pos; } pcm_stream;
+void stream_start(pcm_stream *s);
+void stream_stop(void);
+void mci_poll(void);
