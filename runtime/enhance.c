@@ -32,6 +32,7 @@
 #define F_GET_BITMAP 0x43cf20u
 #define F_DRAW_BITMAP 0x448f26u
 #define F_DRAW_SPRITE 0x43b992u
+#define F_SAVE_SCORES 0x40744fu
 #define A_STEP 0x45d2a4u       /* counts the steps */
 #define A_VIEW 0x47619cu       /* camera: matrix +4 (i16, 14 bit), translation +0x4c */
 #define A_VIEW_SHIFT 0x476248u /* scale (shift), centre x, y (i16) */
@@ -163,6 +164,9 @@ static u32 gcall(u32 addr, int n, const u32 *args)
     return r;
 }
 static void restore(void) { for (int i = 0; i < nkeep; i++) memcpy(GP(keep[i].a), keep[i].copy, keep[i].n); nkeep = 0; }
+
+/* The game only writes its high scores when it quits; do it after every change as well */
+void hook_scores(void) { gcall(F_SAVE_SCORES, 0, NULL); }
 
 /* ---- Sprites of the game as textures. Drawn once by the game on two different backgrounds:
  * whatever is the same on both belongs to the sprite. */

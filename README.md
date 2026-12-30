@@ -95,7 +95,7 @@ All of these are off by default. Change them with *F10 → Display options* or i
 `--window`, `--fullscreen`, or a data folder as an argument. Saved games, high scores,
 settings and `log.txt` are stored in `%APPDATA%\CreepNight` on Windows,
 `~/.local/share/CreepNight` on Linux and `~/Library/Application Support/CreepNight` on macOS. `PORT.INI` in that folder has a `[Port]` section with
-`Fullscreen=0/1`, `Smooth=0/1` and the display options above. The game writes high scores only when you quit it normally.
+`Fullscreen=0/1`, `Smooth=0/1` and the display options above. High scores are saved right after they are entered.
 
 ## How it works
 

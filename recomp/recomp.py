@@ -33,8 +33,8 @@ COND = {
 }
 
 
-# Runtime functions called before the instruction at an address (version 1.0, main loop of a game;
-# see runtime/enhance.c)
+# Runtime functions called before the instruction at an address (version 1.0, main loop of a game
+# and high score table; see runtime/enhance.c)
 HOOKS = {
     0x4025bf: 'hook_step',
     0x40264a: 'hook_balls',
@@ -42,6 +42,9 @@ HOOKS = {
     0x402687: 'hook_wait',
     0x402692: 'hook_wait_done',
     0x40269b: 'hook_loop_end',
+    0x403928: 'hook_scores',    # new entry
+    0x403abd: 'hook_scores',
+    0x406b28: 'hook_scores',    # table cleared
 }
 
 
