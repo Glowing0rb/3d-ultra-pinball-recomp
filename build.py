@@ -2,9 +2,10 @@
 """Builds 3-D Ultra Pinball, Creep Night or The Lost Continent natively for Windows, Linux and
 macOS from your own copy of the game. The script recognizes which of the three it is.
 
+    python3 build.py --launcher            builds the launcher, which can do the rest
     python3 build.py <ISO, BIN or game folder> [--target linux|windows|macos|all]
 
-Contains no original game data. Needs only Python 3.8+ and, on the first run,
+Contains no original game data. Needs only Python 3.9+ and, on the first run,
 internet access: compiler (Zig), SDL2, Python modules and a soundfont are downloaded
 to toolchain/dl/ and checked against pinned hashes. The result in dist/<system>/ (Creep Night),
 dist/ultrapinball/<system>/ or dist/lostcontinent/<system>/ is for your own use only, because it
@@ -48,6 +49,8 @@ SF2 = ("https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/684543d5e5ef
 
 
 class Game:
+    sources = ["runtime"]                                    # C files next to the generated ones
+
     def __init__(self, title, exe, sha, files, program, sub, flags):
         self.title, self.exe, self.sha, self.files, self.program, self.flags = title, exe, sha, files, program, flags
         self.sub = sub                                       # folder below build/ and dist/
@@ -67,6 +70,15 @@ GAMES = [
          [n + ".DLL" for n in "L0 L1 L4 L5 T0 T2 T3 T4 T5 V0 V1 V2 V3 V4 V5".split()],
          "lostcontinent", "lostcontinent", ["-DLOST_CONTINENT"]),
 ]
+LAUNCHER = Game("Launcher", "", "", [], "launcher", "launcher", [])
+LAUNCHER.data = LAUNCHER.generated = None
+LAUNCHER.sources = ["launcher", "runtime/settings.c", "runtime/text.c"]
+PROGRESS = False                                             # print progress for the launcher
+
+
+def progress(part):
+    if PROGRESS:
+        print("@%.3f" % part, flush=True)
 
 
 def die(msg):
@@ -84,7 +96,13 @@ def fetch(url, sha):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "build.py"}), timeout=60) as r:
-            data = r.read()
+            total = int(r.headers.get("Content-Length") or 0)
+            chunks = []
+            for chunk in iter(lambda: r.read(1 << 20), b""):
+                chunks.append(chunk)
+                if total:
+                    progress(min(1, sum(map(len, chunks)) / total))
+            data = b"".join(chunks)
     except OSError as e:
         # Python from python.org on macOS lacks CA certificates; the hash is checked either way
         p = subprocess.run(["curl", "-fsSL", url], stdout=subprocess.PIPE) if shutil.which("curl") else None
@@ -239,8 +257,11 @@ def compile_all(zig, target, inc, jobs, game):
     triple = {"windows": "x86_64-windows-gnu", "linux": "x86_64-linux-gnu.2.28",
               "macos-x86_64": "x86_64-macos.11.0", "macos-aarch64": "aarch64-macos.11.0"}[target]
     flags = ["-target", triple, "-O2", "-fno-sanitize=undefined", "-fno-strict-aliasing", "-w",
-             "-I" + inc, "-Iruntime", "-I" + game.generated] + game.flags
-    src = [os.path.join(d, f) for d in (game.generated, "runtime") for f in sorted(os.listdir(os.path.join(ROOT, d))) if f.endswith(".c")]
+             "-I" + inc, "-Iruntime"] + (["-I" + game.generated] if game.generated else []) + game.flags
+    src = []
+    for d in ([game.generated] if game.generated else []) + game.sources:
+        src += [d] if d.endswith(".c") else [os.path.join(d, f) for f in sorted(os.listdir(os.path.join(ROOT, d))) if f.endswith(".c")]
+    done = []
     env = dict(os.environ, ZIG_GLOBAL_CACHE_DIR=os.path.join(TOOLS, "cache"), ZIG_LOCAL_CACHE_DIR=os.path.join(TOOLS, "cache"))
 
     def cc(args):
@@ -251,6 +272,8 @@ def compile_all(zig, target, inc, jobs, game):
     def one(f):
         o = os.path.join(out, os.path.basename(f)[:-2] + ".o")
         cc(flags + ["-c", f, "-o", o])
+        done.append(o)
+        progress(len(done) / len(src))
         return o
 
     with cf.ThreadPoolExecutor(jobs) as ex:
@@ -326,37 +349,50 @@ def build(target, zig, jobs, sf2, game):
         prog = os.path.join(dist, game.program)
         cc(["-target", triple, "-s", "-o", prog] + objs + [lib, "-lm", "-Wl,-rpath,$ORIGIN"])
         os.chmod(prog, 0o755)
-    shutil.copytree(os.path.join(ROOT, game.data), os.path.join(dist, "game"), dirs_exist_ok=True)
+    if game.data:
+        shutil.copytree(os.path.join(ROOT, game.data), os.path.join(dist, "game"), dirs_exist_ok=True)
     if sf2:
         shutil.copyfile(sf2, os.path.join(dist, "soundfont.sf2"))
     print("  done:", prog)
 
 
 def main():
-    if sys.version_info < (3, 8):
-        die("Python 3.8 or newer is required")
+    if sys.version_info < (3, 9):
+        die("Python 3.9 or newer is required")
     for s in (sys.stdout, sys.stderr):
         if isinstance(s, io.TextIOWrapper):
             s.reconfigure(encoding="utf-8", errors="replace")
     here = platform.system().lower().replace("darwin", "macos")
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument("source", help="ISO/BIN image of the CD or folder of the installed game")
+    a.add_argument("source", nargs="?", help="ISO/BIN image of the CD or folder of the installed game")
+    a.add_argument("--launcher", action="store_true", help="build the launcher instead of a game")
+    a.add_argument("--progress", action="store_true", help=argparse.SUPPRESS)
     a.add_argument("--target", choices=["linux", "windows", "macos", "all"], default=here if here in ("linux", "windows", "macos") else "all",
                    help="default: this system; macos is experimental")
     a.add_argument("--soundfont", help="your own .sf2 file, 'none' = no music (default: download GeneralUser GS)")
     a.add_argument("--jobs", type=int, default=max(1, min(8, (os.cpu_count() or 2) - 1)))
     o = a.parse_args()
-    if not os.path.exists(o.source):
+    global PROGRESS
+    PROGRESS = o.progress
+    if bool(o.source) == o.launcher:
+        a.error("give either the source of a game or --launcher")
+    if o.source and not os.path.exists(o.source):
         die("Not found: " + o.source)
     host = (here, {"amd64": "x86_64", "x86_64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}.get(platform.machine().lower()))
     if host not in ZIG:
         die("Building is not supported on this system: %s %s" % host)
 
-    print("1/4 Game data")
-    game = import_game(o.source)
-    print("2/4 Tools")
+    if o.source:
+        print("1/4 Game data", flush=True)
+        game = import_game(o.source)
+        print("2/4 Tools", flush=True)
     zig = os.path.join(unpack(fetch("https://ziglang.org/download/0.14.1/" + ZIG[host][0], ZIG[host][1]),
                               os.path.join(TOOLS, "zig-0.14.1-%s-%s" % host), 1), "zig.exe" if here == "windows" else "zig")
+    targets = ("windows", "linux", "macos") if o.target == "all" else (o.target,)
+    if o.launcher:
+        for t in targets:
+            build(t, zig, o.jobs, None, LAUNCHER)
+        return
     mods = [unpack(fetch(PYPI + p, s), os.path.join(TOOLS, "py-%s-%s-%s" % ((n,) + host)))
             for n, (p, s) in (("capstone", CAPSTONE[host]), ("pefile", PEFILE))]
     if o.soundfont == "none":
@@ -367,13 +403,13 @@ def main():
             die("Not found: " + sf2)
     else:
         sf2 = fetch(*SF2)
-    print("3/4 Recompiling")
+    print("3/4 Recompiling", flush=True)
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(mods), PYTHONIOENCODING="utf-8")
     subprocess.run([sys.executable, os.path.join("recomp", "recomp.py"), os.path.join(game.data, game.exe), game.generated] +
                    [os.path.join(game.data, n) for n in game.files if n.endswith(".DLL")],
                    cwd=ROOT, env=env, check=True)
-    print("4/4 Compiling")
-    for t in ("windows", "linux", "macos") if o.target == "all" else (o.target,):
+    print("4/4 Compiling", flush=True)
+    for t in targets:
         build(t, zig, o.jobs, sf2, game)
 
 

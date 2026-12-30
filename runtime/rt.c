@@ -185,10 +185,11 @@ int main(int argc, char **argv)
     int fs = -1;
     SDL_SetMainReady();
     const char *data = getenv("CN_DATA");
+    static char arg[1024];
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--window")) fs = 0;
         else if (!strcmp(argv[i], "--fullscreen")) fs = 1;
-        else if (argv[i][0] != '-') data = argv[i];
+        else if (argv[i][0] != '-') { utf8_argument(argv[i], arg, sizeof arg); data = arg; }
     }
     if (getenv("CN_TRACE")) g_trace = atoi(getenv("CN_TRACE"));
     SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
@@ -205,7 +206,8 @@ int main(int argc, char **argv)
     if (getenv("CN_SF2")) snprintf(g_sf2_path, sizeof g_sf2_path, "%s", getenv("CN_SF2"));
     const char *u = getenv("CN_USER");
     char *pref = u ? NULL : SDL_GetPrefPath("", GAME_USER_DIR);
-    snprintf(g_user_dir, sizeof g_user_dir, "%s", u ? u : pref ? pref : "./");
+    if (u) utf8_argument(u, g_user_dir, sizeof g_user_dir);
+    else snprintf(g_user_dir, sizeof g_user_dir, "%s", pref ? pref : "./");
     size_t ul = strlen(g_user_dir);
     while (ul > 1 && (g_user_dir[ul - 1] == '/' || g_user_dir[ul - 1] == '\\')) g_user_dir[--ul] = 0;
     char lp[1200];
@@ -220,11 +222,7 @@ int main(int argc, char **argv)
     rt_load_image(GAME_EXE, rt_exe_sha256, 0x400000);
     for (const rt_func *f = rt_funcs; f->fn; f++) ftab[f->addr - CODE_LO] = f->fn;
 
-    if (fs < 0) {
-        char v[16];
-        ini_get("PORT.INI", "Port", "Fullscreen", "1", v, sizeof v);
-        fs = atoi(v);
-    }
+    if (fs < 0) fs = port_int("Fullscreen", 1);
     enh_init();
     video_init(fs);
     audio_init();

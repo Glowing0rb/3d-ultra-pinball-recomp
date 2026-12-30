@@ -8,9 +8,22 @@ emulator. A macOS build is available but **experimental and untested**.
 **This project contains no part of the games.** It only contains the recompiler and its own
 runtime. You need your own copy of each game.
 
-## Building
+## Launcher
 
-You need Python 3.8+, about 1 GB of disk space and, for the first build, internet access.
+    python3 build.py --launcher
+
+builds `dist/launcher/<system>/launcher`. It starts the games, builds them from your original
+files (choose the image or folder, or drop it on the window) and changes the display options of
+all games in one place. Mouse, keyboard and gamepad work everywhere, so it can also be the only
+entry in Steam.
+
+To build games, the launcher needs the project folder around it and Python 3.9+; it downloads
+the same tools as described below. To only play, copy `dist/` anywhere: the launcher finds the games
+next to it, without Python.
+
+## Building without the launcher
+
+You need Python 3.9+, about 1 GB of disk space and, for the first build, internet access.
 
     python3 build.py /path/to/CD.iso             # for the system you are on
     python3 build.py CD.iso --target macos       # another system: windows, linux, macos, all
@@ -60,8 +73,8 @@ already built the same targets.
 ### Steam Deck
 
 Build in desktop mode or copy the `linux` folder from `dist/`, then use *Add a Game → Add a
-Non-Steam Game* in Steam and select `creepnight`, `ultrapinball` or
-`lostcontinent`. Do not enable Proton.
+Non-Steam Game* in Steam and select the launcher, `creepnight`,
+`ultrapinball` or `lostcontinent`. Do not enable Proton.
 
 ### macOS (experimental)
 
@@ -107,7 +120,8 @@ arrow key or as soon as a gamepad is used, and disappears when the mouse is move
 
 ## Display options
 
-All games have the same options. All of them are off by default. Change them with *F10 → Display options* or in `PORT.INI`.
+The options are off by default and apply to all games. Change them in the launcher, with
+*F10 → Display options* in a game, or in `PORT.INI`.
 
 - **Frame rate** (`FrameRate`): `0` = original (40 fps), `-1` = unlimited, any other number from
   40 = cap in fps. The game still calculates 40 steps per second, so physics and speed stay the
@@ -133,8 +147,10 @@ All games have the same options. All of them are off by default. Change them wit
 `--window`, `--fullscreen`, or a data folder as an argument. Saved games, high scores,
 settings and `log.txt` are stored in `%APPDATA%\CreepNight` on Windows,
 `~/.local/share/CreepNight` on Linux and `~/Library/Application Support/CreepNight` on macOS;
-for the other games the folder is called `UltraPinball` or `LostContinent`. `PORT.INI` in that folder has a
-`[Port]` section with `Fullscreen=0/1`, `Smooth=0/1` and the display options above. High scores are saved right after they are entered.
+for the other games the folder is called `UltraPinball` or `LostContinent`. `PORT.INI`, with
+`Fullscreen=0/1`, `Smooth=0/1` and the display options above in its `[Port]` section, is shared by
+all games and lies in the folder `UltraPinballPorts` beside them. The first start takes over the
+settings of an older version. High scores are saved right after they are entered.
 
 ## How it works
 
@@ -145,6 +161,7 @@ for the other games the folder is called `UltraPinball` or `LostContinent`. `POR
    the games use with SDL2, a MIDI synthesizer (TinySoundFont) and decoders for Cinepak,
    Indeo 3 and MS ADPCM. `runtime/game.h` holds what differs between the games.
 3. `build.py` downloads Zig (used as the C compiler) and SDL2 and builds everything.
+4. `launcher/` is a small program of its own that uses SDL2 and calls `build.py`.
 
 `recomp/selftest.py` compares the translated instructions with a CPU emulator. It needs the
 Python packages `unicorn`, `capstone` and `pefile`:

@@ -2,9 +2,8 @@
 #pragma once
 #include "cpu.h"
 #include "game.h"
-#define SDL_MAIN_HANDLED
-#include <SDL.h>
-#include <stdio.h>
+#include "port.h"
+#include "utf8.h"
 #include <stdlib.h>
 
 /* ---- Calling convention: arguments are on the guest stack */
@@ -54,7 +53,6 @@ void video_save_bmp(const char *path);
 void video_settings(void); /* apply changed VSync / widescreen settings */
 void overlay_draw(u32 *px);
 void overlay_toggle(void);
-void overlay_text(u32 *px, int pw, int ph, int x, int y, const char *s, u32 c);
 void overlay_help(void);
 int overlay_open(void);
 void overlay_nav(int dx, int dy, int ok, int back);

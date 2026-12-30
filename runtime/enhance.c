@@ -29,17 +29,12 @@ static int flush; /* forget the cached sprites before the next image */
 
 void enh_init(void)
 {
-    char v[16];
-    ini_get("PORT.INI", "Port", "FrameRate", "0", v, sizeof v);
-    g_fps = atoi(v);
+    g_fps = port_int("FrameRate", 0);
     if (g_fps < 0) g_fps = -1;
     else if (g_fps && g_fps < 40) g_fps = 0;
-    ini_get("PORT.INI", "Port", "VSync", "0", v, sizeof v);
-    g_vsync = atoi(v) != 0;
-    ini_get("PORT.INI", "Port", "Widescreen", "0", v, sizeof v);
-    g_wide = atoi(v) != 0;
-    ini_get("PORT.INI", "Port", "FramePhysics", "0", v, sizeof v);
-    g_parts = atoi(v) != 0;
+    g_vsync = port_int("VSync", 0) != 0;
+    g_wide = port_int("Widescreen", 0) != 0;
+    g_parts = port_int("FramePhysics", 0) != 0;
 }
 
 /* Game clock with fractions of a millisecond, in step with ticks() */

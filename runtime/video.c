@@ -20,9 +20,7 @@ static int wide_width(int h) { return h * SCR_W / TABLE_H; }
 void video_init(int fullscreen)
 {
     fs = fullscreen;
-    char f[16];
-    ini_get("PORT.INI", "Port", "Smooth", "1", f, sizeof f);
-    int smooth = atoi(f);
+    int smooth = port_int("Smooth", 1);
     SDL_DisplayMode dm;
     int k = 1;
     if (!SDL_GetDesktopDisplayMode(0, &dm)) while ((k + 1) * SCR_W <= dm.w * 9 / 10 && (k + 1) * SCR_H <= dm.h * 9 / 10) k++;
@@ -55,7 +53,7 @@ void video_toggle_fullscreen(void)
 {
     fs = !fs;
     SDL_SetWindowFullscreen(g_win, fs ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
-    ini_set("PORT.INI", "Port", "Fullscreen", fs ? "1" : "0");
+    port_set_int("Fullscreen", fs);
     g_dirty = 1;
 }
 void video_settings(void)

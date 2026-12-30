@@ -5,11 +5,7 @@
 #else
 #define WIDE_LABEL "Widescreen table"
 #endif
-#include "../third_party/font8x8_basic.h"
-#include "../third_party/font8x8_ext_latin.h"
-#ifdef _WIN32
-#include <io.h>
-#else
+#ifndef _WIN32
 #include <dirent.h>
 #endif
 #include <time.h>
@@ -20,21 +16,6 @@ static Row row[MAXI];
 static int nrow, sel, top_, open_, result, first_sel, dir;
 static char title_[96];
 
-void overlay_text(u32 *px, int pw, int ph, int x, int y, const char *s, u32 c)
-{
-    for (const u8 *p = (const u8 *)s; *p; p++, x += 8) {
-        u32 ch = *p;
-        if ((ch == 0xC2 || ch == 0xC3) && (p[1] & 0xC0) == 0x80) ch = (ch & 3) << 6 | (*++p & 0x3f);
-        const u8 *g = ch < 128 ? (const u8 *)font8x8_basic[ch] : ch >= 0xA0 ? (const u8 *)font8x8_ext_latin[ch - 0xA0] : NULL;
-        if (!g) continue;
-        for (int j = 0; j < 16; j++) /* double height */
-            for (int i = 0; i < 8; i++)
-                if (g[j / 2] >> i & 1) {
-                    int X = x + i, Y = y + j;
-                    if (X >= 0 && Y >= 0 && X < pw && Y < ph) px[Y * pw + X] = c;
-                }
-    }
-}
 #define text(px, x, y, s, c) overlay_text(px, SCR_W, SCR_H, x, y, s, c)
 #define VIS 20
 #define OPTION 20000 /* values from here on also react to left/right */
@@ -171,22 +152,14 @@ void overlay_help(void)
     modal("Controls");
 }
 
-static void save_int(const char *key, int v)
-{
-    char b[16];
-    snprintf(b, sizeof b, "%d", v);
-    ini_set("PORT.INI", "Port", key, b);
-}
 static void overlay_display(void)
 {
-    static const int caps[] = {0, 60, 75, 90, 120, 144, 165, 240, -1};
-    enum { N = sizeof caps / sizeof *caps };
-    char b[96];
+    char b[96], v[32];
     int r;
     for (;;) {
         nrow = 0;
-        if (g_fps > 0) snprintf(b, sizeof b, "Frame rate             < up to %d fps >", g_fps);
-        else snprintf(b, sizeof b, "Frame rate             < %s >", g_fps ? "unlimited" : "original (40 fps)");
+        port_rate_text(g_fps, v, sizeof v);
+        snprintf(b, sizeof b, "Frame rate             < %s >", v);
         add(1, OPTION, 0, b);
         snprintf(b, sizeof b, "VSync                  < %s >", g_vsync ? "on" : "off");
         add(g_fps ? 1 : 2, OPTION + 1, 0, b);
@@ -209,15 +182,11 @@ static void overlay_display(void)
         if (r < OPTION) return;
         first_sel = r - OPTION;
         if (r == OPTION) {
-            int i = 0; /* a cap of your own in PORT.INI continues with its neighbours */
-            if (g_fps < 0) i = N - 1;
-            else while (i < N - 2 && caps[i] < g_fps) i++;
-            i = dir < 0 || caps[i] == g_fps || (i == N - 2 && caps[i] < g_fps) ? (i + dir + N) % N : i;
-            g_fps = caps[i];
-            save_int("FrameRate", g_fps);
-        } else if (r == OPTION + 1) save_int("VSync", g_vsync = !g_vsync);
-        else if (r == OPTION + 2) save_int("Widescreen", g_wide = !g_wide);
-        else save_int("FramePhysics", g_parts = !g_parts);
+            g_fps = port_rate(g_fps, dir);
+            port_set_int("FrameRate", g_fps);
+        } else if (r == OPTION + 1) port_set_int("VSync", g_vsync = !g_vsync);
+        else if (r == OPTION + 2) port_set_int("Widescreen", g_wide = !g_wide);
+        else port_set_int("FramePhysics", g_parts = !g_parts);
         video_settings();
     }
 }
@@ -246,6 +215,9 @@ void overlay_toggle(void)
 }
 
 static int cmp(const void *a, const void *b) { return -strcmp(((const Row *)a)->t, ((const Row *)b)->t); }
+#ifdef _WIN32
+static void saved_game(const char *name) { add(1, 0, 0, name); }
+#endif
 int overlay_pick_file(const char *title, const char *ext, int save, char *out, int n)
 {
     nrow = 0;
@@ -253,10 +225,8 @@ int overlay_pick_file(const char *title, const char *ext, int save, char *out, i
     int first = nrow;
 #ifdef _WIN32
     char pat[1100];
-    struct _finddata_t fd;
     snprintf(pat, sizeof pat, "%s/*%s", g_user_dir, ext);
-    intptr_t h = _findfirst(pat, &fd);
-    if (h != -1) { do add(1, 0, 0, fd.name); while (!_findnext(h, &fd)); _findclose(h); }
+    utf8_list(pat, saved_game);
 #else
     DIR *d = opendir(g_user_dir);
     struct dirent *e;

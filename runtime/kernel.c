@@ -33,10 +33,10 @@ static void to_rel(const char *g, char *rel, size_t n)
 static int find_ci(const char *dir, const char *rel, char *out, size_t n)
 {
     snprintf(out, n, "%s/%s", dir, rel);
+    if (utf8_exists(out)) return 1;
 #ifdef _WIN32
-    return _access(out, 0) == 0;
+    return 0;
 #else
-    if (access(out, F_OK) == 0) return 1;
     char cur[1024], part[256];
     snprintf(cur, sizeof cur, "%s", dir);
     while (*rel) {
@@ -303,14 +303,14 @@ HLE(DeleteFileA)
 {
     char p[1600], rel[512];
     to_rel(GSTR(ARG(0)), rel, sizeof rel);
-    RET(1, rel[0] && find_ci(g_user_dir, rel, p, sizeof p) && remove(p) == 0); /* user data only */
+    RET(1, rel[0] && find_ci(g_user_dir, rel, p, sizeof p) && utf8_remove(p) == 0); /* user data only */
 }
 HLE(MoveFileA)
 {
     char from[1600], to[1600], rel[512];
     to_rel(GSTR(ARG(0)), rel, sizeof rel);
     int ok = rel[0] && find_ci(g_user_dir, rel, from, sizeof from) && !guest_resolve(GSTR(ARG(1)), to, sizeof to, 1);
-    RET(2, ok && rename(from, to) == 0);
+    RET(2, ok && utf8_rename(from, to) == 0);
 }
 HLE(GetFileAttributesA)
 {
