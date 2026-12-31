@@ -1,0 +1,96 @@
+# Starts the launcher on real Macs. The games cannot be tested here, because their
+# data must never enter the repository.
+name: macOS launcher
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [launcher/**, runtime/**, build.py, .github/workflows/macos.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  start:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]   # Apple silicon, Intel
+        package: [source, release]
+    name: ${{ matrix.package }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build the launcher
+        if: matrix.package == 'source'
+        run: |
+          python3 build.py --launcher --target macos
+          echo "DIR=$PWD/dist/launcher/macos" >> "$GITHUB_ENV"
+
+      - name: Unpack the latest release like README-macOS.txt says
+        if: matrix.package == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/release" && cd "$RUNNER_TEMP/release"
+          gh release download -R "$GITHUB_REPOSITORY" -p '*macos*.tar.gz'
+          tar -xzf ./*.tar.gz
+          cd 3d-ultra-pinball-launcher
+          xattr -w com.apple.quarantine "0081;00000000;Test;" launcher
+          xattr -dr com.apple.quarantine .
+          echo "DIR=$PWD" >> "$GITHUB_ENV"
+
+      - name: Check the program
+        run: |
+          sw_vers; uname -m; python3 --version
+          file "$DIR/launcher"
+          otool -L "$DIR/launcher"
+          if [ "$(uname -m)" = arm64 ]; then codesign -v "$DIR/launcher"; fi
+
+      - name: Load the disassembler for this system
+        run: |
+          python3 - <<'EOF'
+          import sys, build
+          sys.path.insert(0, build.unpack(build.fetch(build.PYPI + build.CAPSTONE[build.host_system()][0],
+                                                      build.CAPSTONE[build.host_system()][1]), "toolchain/test-capstone"))
+          import capstone
+          code = list(capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32).disasm(b"\x90\xc3", 0))
+          assert [i.mnemonic for i in code] == ["nop", "ret"]
+          EOF
+
+      - name: Start the launcher
+        run: |
+          mkdir -p shots "$RUNNER_TEMP/empty"
+          # An empty folder is no game: the build has to start Python and report that
+          cat > script.txt <<EOF
+          2000 shot $PWD/shots/start.bmp
+          6000 drop $RUNNER_TEMP/empty
+          7000 shot $PWD/shots/drop.bmp
+          500 wait -
+          1000 shot $PWD/shots/build.bmp
+          1500 quit -
+          EOF
+          CN_SCRIPT="$PWD/script.txt" "$DIR/launcher" > shots/output.txt 2>&1 &
+          pid=$!
+          sleep 4
+          screencapture -x shots/screen.png || echo "no picture of the screen"
+          for i in $(seq 60); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+          if kill -0 $pid 2>/dev/null; then echo "still running after a minute"; kill -9 $pid; fi
+          code=0; wait $pid || code=$?
+          cat shots/output.txt
+          find "$DIR" "$PWD" "$HOME/Library/Application Support" -maxdepth 3 -name '*.log' -newer script.txt -exec cp {} shots/ \; 2>/dev/null || true
+          ls -l shots
+          echo "exit code $code"
+          test $code -eq 0
+          test -s shots/start.bmp
+          test -s shots/build.bmp
+          for f in shots/*.bmp; do sips -s format png "$f" --out "${f%.bmp}.png" > /dev/null && rm "$f"; done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.package }}-${{ matrix.os }}
+          path: shots
