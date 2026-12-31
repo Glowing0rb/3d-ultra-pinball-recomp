@@ -1,10 +1,5 @@
 /* Overlay menu (F10 / Start): replaces the Win32 menu bar and file dialogs */
 #include "rt.h"
-#if defined LOST_CONTINENT || defined TB_ENGINE
-#define WIDE_LABEL "Widescreen      "
-#else
-#define WIDE_LABEL "Widescreen table"
-#endif
 #ifndef _WIN32
 #include <dirent.h>
 #endif
@@ -163,7 +158,7 @@ static void overlay_display(void)
         add(1, OPTION, 0, b);
         snprintf(b, sizeof b, "VSync                  < %s >", g_vsync ? "on" : "off");
         add(g_fps ? 1 : 2, OPTION + 1, 0, b);
-        snprintf(b, sizeof b, WIDE_LABEL "       < %s >", g_wide ? "on" : "off");
+        snprintf(b, sizeof b, "Widescreen table       < %s >", g_wide ? "on" : "off");
         add(1, OPTION + 2, 0, b);
 #ifndef TB_ENGINE /* their physics have 90 steps per second */
         snprintf(b, sizeof b, "Physics per image      < %s >", g_parts ? "on" : "off");
@@ -172,11 +167,7 @@ static void overlay_display(void)
         add(0, 0, 0, "");
         add(2, 0, 0, "Higher frame rates smooth the movement of the balls.");
         add(2, 0, 0, "The speed of the game stays the same.");
-#if defined LOST_CONTINENT || defined TB_ENGINE
-        add(2, 0, 0, "Widescreen continues the picture at the sides.");
-#else
         add(2, 0, 0, "Widescreen shows scores and messages on the table.");
-#endif
 #ifndef TB_ENGINE
         add(2, 0, 0, "Physics per image: flippers and balls react without delay.");
 #endif

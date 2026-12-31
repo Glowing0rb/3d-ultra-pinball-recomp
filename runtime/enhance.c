@@ -1034,7 +1034,6 @@ int enh_wide(void)
     return g_wide && in_loop && !overlay_open() && M32(A_PAGE) && user_covers(M32(M32(A_PAGE) + 8));
 }
 
-#ifndef LOST_CONTINENT
 /* Text has a soft shadow, which is darkened stone: grey and not brighter than the empty panel */
 static int stone(u32 c, u32 empty)
 {
@@ -1058,6 +1057,19 @@ void enh_panel(u32 *out)
     int count = 0;
     memset(out, 0, SCR_W * PANEL_H * 4);
     if (!pal) return;
+#ifdef LOST_CONTINENT /* everything that is not table. Moving parts of the table do not reach the texts, only their rectangles do */
+    const u8 *page = GP(page_bits(A_PAGE));
+    (void)stone, (void)count;
+    for (int i = 0; i < PANEL_H * SCR_W; i++) solid[i / SCR_W][i % SCR_W] = i < (PANEL_H - 2) * SCR_W && page[PANEL_Y * SCR_W + i] != M8(bits + PANEL_Y * SCR_W + i);
+    for (u32 k = 0; k < 2; k++) {
+        u32 e = M32(k ? A_LIST_OLD : A_LIST), n = M16(k ? A_COUNT_OLD : A_COUNT);
+        for (; n && n < 150; n--, e += ENTRY) {
+            int x0 = (i32)M32(e + E_X), y0 = (i32)M32(e + E_Y) - PANEL_Y, x1 = x0 + (i32)M32(e + E_W), y1 = y0 + (i32)M32(e + E_H);
+            int right = M32(A_NPLAYERS) > 2 && ball_of(e) < 0 ? (int)M32(A_STATUS + 0x90) : SCR_W; /* scores on the right stay */
+            for (int y = y0 < 0 ? 0 : y0; y < y1 && y < PANEL_H; y++) for (int x = x0 < 0 ? 0 : x0; x < x1 && x < right; x++) solid[y][x] = 0;
+        }
+    }
+#else
     for (int y = 0; y < PANEL_H; y++)
         for (int x = 0; x < SCR_W; x++) {
             u32 i = (u32)(y + PANEL_Y) * SCR_W + x;
@@ -1076,6 +1088,7 @@ void enh_panel(u32 *out)
             if (solid[y][x] && stone(g_fb[i], pal[M8(bits + i)])) solid[y][x] = 0; /* the outline below replaces it */
         }
 #endif
+#endif
     for (int y = 0; y < PANEL_H; y++)
         for (int x = 0; x < SCR_W; x++) {
             if (solid[y][x]) { out[y * SCR_W + x] = 0xff000000 | g_fb[(y + PANEL_Y) * SCR_W + x]; continue; }
@@ -1086,5 +1099,4 @@ void enh_panel(u32 *out)
             if (best <= 5) out[y * SCR_W + x] = best <= 2 ? 0xe0000000 : 0x80000000;
         }
 }
-#endif
 #endif

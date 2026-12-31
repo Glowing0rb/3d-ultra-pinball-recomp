@@ -126,6 +126,7 @@ int enh_busy(void);
 int enh_presents(void);
 int enh_wide(void);
 void enh_panel(u32 *argb);
+void enh_cover(u32 *screen);     /* Thrillride: table instead of the green field */
 void enh_render(SDL_Renderer *ren, SDL_Rect table);
 int enh_stepping(void);          /* the main loop of a table is running */
 int user_key_down(u32 vk);       /* also true if it was only tapped since the last step */

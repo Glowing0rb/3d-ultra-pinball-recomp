@@ -95,6 +95,14 @@ static int on, hidden, pressed, px_, py_;
 static struct { u32 ctx, sel; } memo[16];
 static int nmemo;
 
+#ifdef TB_ENGINE
+/* NASCAR, before a game: each player has a name, two small arrows and the picture of the driver.
+ * The arrows only do the same as the picture, which would be hard to reach behind them. */
+static int is_arrow(u32 id) { return GAME_IS_NASCAR && id - 0x2b01 < 8; }
+static int is_driver(u32 id) { return GAME_IS_NASCAR && id - 0x2b09 < 4; }
+#else
+#define is_driver(id) 0
+#endif
 static int has(u32 id) { for (int i = 0; i < nall; i++) if (all[i] == id) return 1; return 0; }
 static Item *item(u32 id) { for (int i = 0; i < nit; i++) if (it[i].id == id) return &it[i]; return NULL; }
 static int edit(void) { return user_editing(NULL); } /* a text field has the focus */
@@ -117,6 +125,7 @@ static void scan(void)
         if (nit && id < 0x100 && it[0].id >= 0x100) nit = nall = 0; /* a question covers everything else */
         if (nit && id >= 0x100 && it[0].id < 0x100) continue;
         if (nall < 128) all[nall++] = id;
+        if (is_arrow(id)) continue;
         if (nit < 64) it[nit++] = (Item){id, x + ox, y + oy, w, h};
 #endif
     }
@@ -211,6 +220,17 @@ static Item *next(const Item *s, int dx, int dy)
     }
     return best;
 }
+/* Down from the last name or driver: always to Play, not to what is nearest (Cancel) or to where it came from */
+static int names_done(u32 from, u32 to)
+{
+#ifdef TB_ENGINE
+    int inside = from - A_NAME_ID < 4 || is_driver(from), stays = to - A_NAME_ID < 4 || is_driver(to);
+    return inside && !stays && item(firsts[1]);
+#else
+    (void)from, (void)to;
+    return 0;
+#endif
+}
 static void move(int dx, int dy)
 {
     static struct { u32 ctx, from, to; int dx, dy; } last;
@@ -218,7 +238,8 @@ static void move(int dx, int dy)
     Item *s = item(sel), *t = NULL;
     if (!s) return;
     if (last.ctx == ctx && last.to == sel && last.dx == -dx && last.dy == -dy) t = item(last.from); /* and back again */
-    if (!t) t = next(s, dx, dy);
+    if (!t || (dy > 0 && names_done(sel, t->id))) t = next(s, dx, dy);
+    if (t && dy > 0 && names_done(sel, t->id)) t = item(firsts[1]);
     if (!t) return;
     last.ctx = ctx, last.from = sel, last.to = t->id, last.dx = dx, last.dy = dy;
     sel = t->id;
@@ -335,7 +356,12 @@ static void field_update(void) /* the click has put the cursor somewhere in the 
     if (c) type(c, 0x23, 0);
     to_end = 1;
 }
-static void field_end(void) { field = 0, g_dirty = 1; }
+static void field_end(void) /* on to the next name or to Play */
+{
+    u32 to = item(field + 1) && is_name(field + 1) ? field + 1 : firsts[1];
+    field = 0, g_dirty = 1;
+    if (item(to)) sel = to, point(), remember();
+}
 #else
 #define is_name(id) 0
 #define spelling() 0
@@ -412,8 +438,36 @@ void nav_update(void)
  * the colours in the same way here. Without such text nothing happens. */
 #ifdef TB_ENGINE
 static u32 rgb(int r, int g, int b) { return (u32)(r < 0 ? 0 : r) << 16 | (u32)(g < 0 ? 0 : g) << 8 | (u32)(b < 0 ? 0 : b); }
+/* The driver: his name, the arrows beside him and the line that explains it */
+static void recolour(u32 *px, int x0, int y0, int w, int h, int what)
+{
+    for (int y = y0 < 0 ? 0 : y0; y < y0 + h && y < SCR_H; y++)
+        for (int x = x0 < 0 ? 0 : x0; x < x0 + w && x < SCR_W; x++) {
+            u32 *p = &px[y * SCR_W + x];
+            int r = *p >> 16 & 255, g = *p >> 8 & 255, b = *p & 255, low = r < g ? r : g;
+            low = b < low ? b : low;
+            int white = low > 60 ? (low - 60) * 255 / 195 : 0;
+            if (what == 0) *p = rgb(r - white, g, b - white);                              /* white: green */
+            else if (what == 1) *p = rgb(r, g, b - white);                                 /* white: yellow */
+            else if (what == 2) { if (r > 120 && 2 * b < g) *p = rgb(0, g, b); }           /* yellow: green */
+            else if (r > 120 && 3 * g < 2 * r) *p = rgb(g, 120 * (255 - g) / 255 + g, b);  /* red on yellow: green */
+        }
+}
+static void highlight_driver(u32 *px, const Item *s)
+{
+    u32 back = px[(s->y + 6) * SCR_W + s->x + 80];
+    int r = back >> 16 & 255, g = back >> 8 & 255, yellow = r > 180 && g > 180, green = g > 90 && r < 90;
+    recolour(px, s->x + 77, s->y, 129, s->h, yellow ? 3 : green); /* between the picture and the number */
+    for (u32 c = M32(A_CONTROLS), n = 0; c && c < GUEST_SIZE - 0x100 && n < 512; c = M32(c + C_NEXT), n++) {
+        u32 id = M32(c + C_ID), p = M32(c + C_PAGE);
+        int row = s->id - 0x2b09, arrow = id - 0x2b01 < 8 && (int)(id - 0x2b01) / 2 == row;
+        if (!p || p >= GUEST_SIZE - 0x100 || (!arrow && id != 0x2b1b)) continue;
+        recolour(px, (i32)M32(c + C_X) - (i32)M32(p + P_X), (i32)M32(c + C_Y) - (i32)M32(p + P_Y), M32(c + C_W), M32(c + C_H), arrow ? 2 : 0);
+    }
+}
 static void highlight(u32 *px, const Item *s)
 {
+    if (is_driver(s->id)) { highlight_driver(px, s); return; }
     int name = s->id - (GAME_IS_NASCAR ? 0x2b0d : 0x2b0b) < 4, players = s->id - (0x2afc + GAME_IS_NASCAR) < 4;
     if (!name && !players && s->id != 0x2ef2 && s->id != 0x2ef3) return;
     u32 ball = px[(s->y + s->h / 2) * SCR_W + s->x + s->w / 4];
@@ -453,9 +507,9 @@ void nav_draw(u32 *px)
     Item *s = on && ctx > 1 ? item(sel) : NULL;
     if (!s) return;
     highlight(px, s);
-    int name = pad_last() && is_name(sel);
+    int driver = pad_last() && is_driver(sel), name = driver || (pad_last() && is_name(sel));
     if ((edit() && pad_last()) || name) {
-        const char *hint = name && !spelling() ? "A: change the name" : "D-pad: up/down letter, right next, left delete   A: OK";
+        const char *hint = driver ? "A: next driver" : name && !spelling() ? "A: change the name" : "D-pad: up/down letter, right next, left delete   A: OK";
         int x = (SCR_W - 8 * (int)strlen(hint)) / 2, y;
         if (name) y = SCR_H - 24;
         else user_editing(&y), y += 100;

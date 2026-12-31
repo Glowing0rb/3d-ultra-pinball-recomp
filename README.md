@@ -134,6 +134,8 @@ beginning with the first arrow key or as soon as a gamepad is used.
 - **Leaving a table:** Esc / Select, in NASCAR Pinball *F10 / Start → Main Menu*.
 - **High score name with a gamepad:** up/down changes the letter, right adds one, left or B deletes, A is OK.
   NASCAR Pinball and Thrillride ask for the names before a game: select the name and press A.
+  After that, the next name or *Play* is selected. In NASCAR Pinball the driver is to the right of
+  the name: A changes to the next one.
 - **Shooting Gallery and Ghostaga (Creep Night):** Enter, Space, the plunger key or any of A, B, X, Y, L1, R1 shoots.
 - **Goblins on the ropes (Creep Night):** left/right selects a skull, Enter, Space or A confirms.
 - **Key assignment by keyboard:** the arrow keys can be assigned like any other key, so they select
@@ -159,10 +161,12 @@ Thrillride use a newer engine, see the end of this section.
   do timers and animations with their 40 steps per second. But a ball does not take exactly the
   same way as in the original once it has hit something.
 - **Widescreen table** (`Widescreen=0/1`): removes the status panel and shows scores, balls and
-  messages on the table instead. The table then has a ratio of about 1.55:1, so 16:10 screens are
-  almost filled and 16:9 screens keep narrow borders. Menus and videos stay 4:3.
-  The tables of The Lost Continent have no status panel and already fill a 4:3 screen, so nothing
-  is removed there. Instead, the picture continues at the sides: mirrored, blurred and darker.
+  messages on the table instead. Menus and videos stay 4:3. The tables of 3-D Ultra Pinball (1.45:1)
+  and Creep Night (1.55:1) almost fill 16:10 screens and keep narrow borders on 16:9 screens.
+  In the other games, as much as the screen needs is also cut off above and below, but only where
+  neither balls nor flippers get. All their tables fill 16:10 screens. On 16:9 screens the side
+  tables of The Lost Continent and two of the three NASCAR tables do so, too; the others are up to
+  1.7:1, and the picture continues in the narrow borders: mirrored, blurred and darker.
 
 **NASCAR Pinball and Thrillride** calculate and show about 90 steps per second by themselves
 (800x600 pixels), flippers included.
@@ -171,7 +175,7 @@ Thrillride use a newer engine, see the end of this section.
   between two steps, in full screen resolution, and appear up to 11 ms later. Physics and speed
   stay the same. Everything else keeps its 90 images per second.
 - **Physics per image** has no effect there, a key is never more than one step of 11 ms away.
-- **Widescreen** continues the picture at the sides as in The Lost Continent.
+- **Widescreen table** works as in the other games.
 
 ## Vibration
 

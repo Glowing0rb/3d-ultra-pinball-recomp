@@ -78,7 +78,14 @@
 #define GAME_EXE "PINBALL3.EXE"
 #define GAME_USER_DIR "LostContinent"
 
-#define TABLE_H 480   /* the whole screen, scores and messages are drawn on the table */
+#define TABLE_H 416   /* below are only scores and messages, drawn on the table */
+#define PANEL_Y 416
+#define PANEL_H 64
+#define VIEW_TOP 16   /* lines above can be cut off on a wide screen, and from VIEW_BOTTOM: only four flippers reach that far down */
+#define VIEW_BOTTOM (M32(A_NFLIPPERS) == 4 ? 416 : 376)
+#define A_STATUS 0x440670u     /* places of the texts (x, y, w, h): all, balls, message, 4 others, scores of 4 players */
+#define A_NPLAYERS 0x449d18u
+#define A_MESSAGE 0x44dba8u    /* 1 and 3: a message instead of balls and scores */
 
 #define A_CONTROLS 0x45cbb4u     /* list of everything that can be clicked */
 #define A_DEADLINE 0x444aa0u   /* time of the last step */
@@ -154,9 +161,14 @@
 #define TB_ENGINE
 #define SCR_W 800
 #define SCR_H 600
-#define TABLE_H 600
 #define GAME_EXE "PINBALL.EXE"
 #ifdef NASCAR
+#define TABLE_H 520              /* lines of the table without the status bar */
+#define VIEW_TOP 28               /* balls and flippers stay between these lines, the others can be cut off */
+#define VIEW_BOTTOM (M32(0x453ba4) == 4200 ? 500 : 478) /* the flippers of the speedway are lower */
+#define FLIPPERS_END 437
+#define PANEL_Y 520
+#define PANEL_H 80
 #define GAME_TITLE "NASCAR Pinball"
 #define GAME_USER_DIR "NascarPinball"
 #define CD_LABEL "NASCARPB"
@@ -171,6 +183,15 @@
 #define A_SHIFT_STATE 0x454f34u
 #define P_WINDOW 0x50
 #else
+#define TABLE_H 549              /* the field on the left of the bar is higher and covers the table */
+#define VIEW_TOP 55              /* lines above can be cut off on a wide screen */
+#define VIEW_BOTTOM TABLE_H
+#define FIELD_W 177
+#define FIELD_Y 499
+#define A_SCREEN 0x489428u       /* finished image, the same without anything that moves: pixels at +0xc (555) */
+#define A_EMPTY 0x489424u
+#define PANEL_Y 500
+#define PANEL_H 100
 #define GAME_TITLE "Thrillride"
 #define GAME_USER_DIR "Thrillride"
 #define CD_LABEL "THRILLRIDE"

@@ -1,5 +1,5 @@
-/* Optional improvements for NASCAR Pinball and Thrillride: more frames per second. (Widescreen only
- * continues the picture at the sides, see video.c.)
+/* Optional improvements for NASCAR Pinball and Thrillride: more frames per second and a widescreen
+ * table view without the status bar at the bottom, whose contents are drawn over the table.
  *
  * These games already compute a step of their physics every 11 ms and show each one, flippers
  * included. But that fits no screen, and the balls are placed on whole pixels. Here images are shown
@@ -72,7 +72,8 @@ static int npatch;
 static u8 cover[SCR_W * SCR_H]; /* something was drawn there after this many parts */
 static u32 covered[2 * NBALL * SIDE * SIDE];
 static int ncovered;
-static int waiting, scene;
+static int waiting, scene, in_table;
+static u32 last_step;
 static u32 wait_esp, start, tick, last_frame;
 static double next_frame, at;
 static SDL_Texture *tex[2 * NBALL];
@@ -86,12 +87,87 @@ void enh_init(void)
     g_wide = port_int("Widescreen", 0) != 0;
 }
 int enh_busy(void) { return 0; }
-int enh_wide(void) { return 0; } /* there is no panel to be cut off */
+/* Only while the table is running: menus and questions are drawn on the same screen */
+int enh_wide(void) { return g_wide && in_table && SDL_GetTicks() - last_step < 200 && !overlay_open() && user_covers(main_hwnd()); }
+static u32 rgb555(u32 c) { return rgb565((c & 0x7fe0) << 1 | (c >> 4 & 0x20) | (c & 31)); }
+#ifdef THRILLRIDE
+static const u16 *pixels(u32 surface)
+{
+    u32 s = M32(surface), p = s ? M32(s + 0xc) : 0;
+    return p && M32(s + 0x2c) == 2 * SCR_W ? (const u16 *)GP(p) : NULL;
+}
+#endif
+/* Texts and pictures of the status bar as ARGB, SCR_W x PANEL_H: without the bar, with a dark outline */
+void enh_panel(u32 *out)
+{
+    static u8 far[PANEL_H + 2][SCR_W + 2]; /* distance from the next pixel of a text, 3 per pixel */
+    memset(out, 0, SCR_W * PANEL_H * 4);
+    memset(far, 99, sizeof far);
+#ifdef NASCAR /* everything brighter than the dark chequered pattern inside the frame */
+    for (int y = 8; y < 72; y++)
+        for (int x = 44; x < 756; x++) {
+            u32 c = g_fb[(y + PANEL_Y) * SCR_W + x];
+            if ((c >> 16 & 255) > 90 || (c >> 8 & 255) > 90 || (c & 255) > 90) far[y + 1][x + 1] = 0, out[y * SCR_W + x] = 0xff000000 | c;
+        }
+#else
+    static u8 plain[PANEL_H][SCR_W]; /* like the empty bar, 2: and outside of the pictures */
+    static int todo[PANEL_H * SCR_W];
+    const u16 *now = pixels(A_SCREEN), *empty = pixels(A_EMPTY);
+    int n = 0;
+    if (!now || !empty) return;
+    for (int y = 0; y < PANEL_H; y++)
+        for (int x = 0; x < SCR_W; x++) {
+            int i = (y + PANEL_Y) * SCR_W + x, a = now[i], b = empty[i], d = 0;
+            for (int c = 0; c < 15; c += 5) { int e = abs((a >> c & 31) - (b >> c & 31)); if (e > d) d = e; }
+            plain[y][x] = d < 9 || (x >= FIELD_W - 4 && y + PANEL_Y < TABLE_H + 3); /* a soft light around the pictures, too */
+            if (plain[y][x] && (!x || !y || x == SCR_W - 1 || y == PANEL_H - 1)) plain[y][x] = 2, todo[n++] = y * SCR_W + x;
+        }
+    while (n) {
+        int i = todo[--n], x = i % SCR_W, y = i / SCR_W;
+        if (x && plain[y][x - 1] == 1) plain[y][x - 1] = 2, todo[n++] = i - 1;
+        if (x < SCR_W - 1 && plain[y][x + 1] == 1) plain[y][x + 1] = 2, todo[n++] = i + 1;
+        if (y && plain[y - 1][x] == 1) plain[y - 1][x] = 2, todo[n++] = i - SCR_W;
+        if (y < PANEL_H - 1 && plain[y + 1][x] == 1) plain[y + 1][x] = 2, todo[n++] = i + SCR_W;
+    }
+    for (int y = 0; y < PANEL_H; y++)
+        for (int x = 0; x < SCR_W; x++)
+            if (x < FIELD_W ? plain[y][x] != 2 : !plain[y][x]) far[y + 1][x + 1] = 0, out[y * SCR_W + x] = 0xff000000 | rgb555(now[(y + PANEL_Y) * SCR_W + x]);
+#endif
+#define NEAR(dx, dy, add) if (far[y + (dy)][x + (dx)] + (add) < far[y][x]) far[y][x] = (u8)(far[y + (dy)][x + (dx)] + (add))
+    for (int y = 1; y <= PANEL_H; y++) for (int x = 1; x <= SCR_W; x++) { NEAR(-1, 0, 3); NEAR(0, -1, 3); NEAR(-1, -1, 4); NEAR(1, -1, 4); }
+    for (int y = PANEL_H; y; y--) for (int x = SCR_W; x; x--) { NEAR(1, 0, 3); NEAR(0, 1, 3); NEAR(1, 1, 4); NEAR(-1, 1, 4); }
+#undef NEAR
+    for (int y = 0; y < PANEL_H; y++)
+        for (int x = 0; x < SCR_W; x++) {
+            int d = far[y + 1][x + 1];
+            if (!d) continue;
+            if (d <= 4) out[y * SCR_W + x] = 0xe0000000;
+#ifdef NASCAR /* there is writing on the table, too: a soft shadow */
+            else if (d < 36) out[y * SCR_W + x] = (u32)(0xd0 * (36 - d) / 31) << 24;
+#else
+            else if (d <= 7) out[y * SCR_W + x] = 0x80000000;
+#endif
+        }
+}
+#ifdef THRILLRIDE
+/* The green field covers a corner of the table: what is above and beside it goes on there instead */
+void enh_cover(u32 *px)
+{
+    const u16 *empty = pixels(A_EMPTY);
+    if (!empty) return;
+    for (int y = FIELD_Y; y < TABLE_H; y++)
+        for (int x = 0; x < FIELD_W; x++) {
+            u32 a = rgb555(empty[(2 * FIELD_Y - 1 - y) * SCR_W + x]), b = rgb555(empty[y * SCR_W + 2 * FIELD_W - 1 - x]), p = 0;
+            int da = FIELD_W - x, db = y - FIELD_Y + 1, light = 256 - 3 * (da < db ? da : db); /* continuous at both edges, darker towards the corner */
+            for (int c = 0; c < 24; c += 8) p |= (u32)(((int)(a >> c & 255) * da * da + (int)(b >> c & 255) * db * db) / (da * da + db * db) * light / 256) << c;
+            px[y * SCR_W + x] = p;
+        }
+}
+#endif
 int enh_stepping(void) { return 0; }
 int enh_presents(void) { return g_fps && ready && SDL_GetTicks() - last_frame < 100; }
 
 /* ---------------------------------------------------------------- Hooks: what the game draws */
-static u32 rgb555(u32 c) { return rgb565((c & 0x7fe0) << 1 | (c >> 4 & 0x20) | (c & 31)); }
 static u16 *pixel(int x, int y)
 {
     u32 s = TARGET;
@@ -103,7 +179,7 @@ static void copy_region(const Part *p, u16 *to)
     for (int y = 0; y < p->h; y++)
         for (int x = 0; x < p->w; x++) { u16 *s = pixel(p->x + x, p->y + y); to[y * SIDE + x] = s ? *s : 0; }
 }
-void hook_step(void) { nparts = 0, open_part = -1, ready = 0; }
+void hook_step(void) { nparts = 0, open_part = -1, ready = 0, in_table = 1, last_step = SDL_GetTicks(); }
 void hook_physics(void)
 {
     u32 b = BALLS;
@@ -210,7 +286,7 @@ void hook_drawn(void)
 }
 void hook_wait(void) { waiting = 1, wait_esp = R.esp, start = START, tick = TICK; }
 void hook_wait_done(void) { waiting = 0; }
-void hook_loop_end(void) { waiting = ready = nparts = 0; rumble_reset(); }
+void hook_loop_end(void) { waiting = ready = nparts = in_table = 0; rumble_reset(); }
 
 /* ---------------------------------------------------------------- Images between two steps */
 /* The game's own projection: position on the screen and distance */

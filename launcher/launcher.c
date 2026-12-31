@@ -353,7 +353,7 @@ static const struct { const char *key, *label; int def; const char *help[2]; } o
     {"FrameRate", "Frame rate", 0, {"Higher frame rates smooth the movement of the balls.", "Original: 40 images per second, 90 in NASCAR and Thrillride."}},
     {"VSync", "VSync", 0, {"Waits for the screen, against torn images.", "Only together with a higher frame rate."}},
     {"FramePhysics", "Physics per image", 0, {"Flippers and balls react without delay, with a higher frame rate.", "Not needed in NASCAR Pinball and Thrillride."}},
-    {"Widescreen", "Widescreen", 0, {"Creep Night, Ultra Pinball: scores on the table, not below it.", "Other games: the picture continues at the sides."}},
+    {"Widescreen", "Widescreen", 0, {"Scores and messages are shown on the table, not below it.", "Menus and videos stay 4:3."}},
     {"Fullscreen", "Fullscreen", 1, {"Start the games in fullscreen. F11 changes it while playing.", ""}},
     {"Smooth", "Smooth scaling", 1, {"Even pixels at every window size.", "Off: sharp, but pixels can differ in size."}},
     {"Vibration", "Vibration", 0, {"The gamepad reacts to flippers, bumpers, hits and nudging.", ""}},

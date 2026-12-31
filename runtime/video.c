@@ -1,7 +1,7 @@
 /* Display via SDL_Renderer, event loop, script tests */
 #include "rt.h"
 #if defined LOST_CONTINENT || defined TB_ENGINE
-#define WHOLE_SCREEN /* no status panel */
+#define SIDES /* the picture goes on beside the table */
 #endif
 
 #ifdef TB_ENGINE
@@ -18,10 +18,10 @@ static int fs, bigk;
 static u32 last;
 static int wide;     /* the last image showed the table only */
 static int win_wide; /* the window was sized for the widescreen table */
-#ifdef WHOLE_SCREEN
+static SDL_Texture *panel;
+#ifdef SIDES
 static int wide_width(int h) { return h * 16 / 9; }
 #else
-static SDL_Texture *panel;
 static int wide_width(int h) { return h * SCR_W / TABLE_H; }
 #endif
 
@@ -48,10 +48,8 @@ void video_init(int fullscreen)
         bigk = 3;
         big = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_TARGET, SCR_W * bigk, SCR_H * bigk);
     }
-#ifndef WHOLE_SCREEN
     panel = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, SCR_W, PANEL_H);
     SDL_SetTextureBlendMode(panel, SDL_BLENDMODE_BLEND);
-#endif
     SDL_RenderSetVSync(ren, g_fps && g_vsync);
     SDL_StopTextInput();
     SDL_RendererInfo ri;
@@ -75,7 +73,24 @@ void video_settings(void)
     win_wide = g_wide;
     g_dirty = 1;
 }
-static int lines(void) { return wide ? TABLE_H : SCR_H; }
+#ifndef VIEW_TOP
+#define VIEW_TOP 0
+#define VIEW_BOTTOM TABLE_H
+#endif
+/* Visible lines of the picture. A wide screen shows the table without the status panel and, as far as
+ * balls and flippers do not get there, without some lines above and below. */
+static int top, nlines = SCR_H;
+static int lines(void) { return nlines; }
+static void set_view(int w, int h)
+{
+    top = 0, nlines = SCR_H;
+    if (!wide) return;
+    int least = VIEW_BOTTOM - VIEW_TOP, below = TABLE_H - VIEW_BOTTOM;
+    nlines = w > 0 ? (SCR_W * h + w - 1) / w : TABLE_H;
+    if (nlines < least) nlines = least;
+    if (nlines > TABLE_H) nlines = TABLE_H;
+    if (VIEW_TOP + below > 0) top = (TABLE_H - nlines) * VIEW_TOP / (VIEW_TOP + below);
+}
 static SDL_Rect dest(int w, int h)
 {
     SDL_Rect r;
@@ -92,7 +107,7 @@ void video_map_mouse(int x, int y, int *lx, int *ly)
     if (r.w < 1) r.w = 1;
     if (r.h < 1) r.h = 1;
     *lx = (x - r.x) * SCR_W / r.w;
-    *ly = (y - r.y) * lines() / r.h;
+    *ly = (y - r.y) * lines() / r.h + top;
 }
 void video_warp(int lx, int ly)
 {
@@ -100,7 +115,7 @@ void video_warp(int lx, int ly)
     if (!(SDL_GetWindowFlags(g_win) & SDL_WINDOW_INPUT_FOCUS)) return;
     SDL_GetWindowSize(g_win, &w, &h);
     SDL_Rect r = dest(w, h);
-    SDL_WarpMouseInWindow(g_win, r.x + lx * r.w / SCR_W + r.w / SCR_W / 2, r.y + ly * r.h / lines() + r.h / lines() / 2);
+    SDL_WarpMouseInWindow(g_win, r.x + lx * r.w / SCR_W + r.w / SCR_W / 2, r.y + (ly - top) * r.h / lines() + r.h / lines() / 2);
 }
 /* Script test: the window contents as they are shown */
 static char shot_path[300];
@@ -113,21 +128,74 @@ static void save_window(void)
     SDL_FreeSurface(s);
     shot_path[0] = 0;
 }
+static u32 px[SCR_W * SCR_H];
 static u32 *compose(void)
 {
-    static u32 px[SCR_W * SCR_H];
     memcpy(px, g_fb, sizeof px);
+#ifdef THRILLRIDE
+    if (wide) enh_cover(px);
+#endif
     nav_draw(px);
     overlay_draw(px);
     return px;
 }
-#ifndef WHOLE_SCREEN
-/* The status panel at 3/4 size: scores in the corners, balls or a message in the middle */
+#ifdef SIDES
+/* A part of the status panel, k = pixels of the window for one of the panel */
+static void put(double k, int x, int y, int w, int h, double to_x, double to_y)
+{
+    SDL_Rect from = {x, y, w, h};
+    SDL_FRect to = {(float)to_x, (float)to_y, (float)(w * k), (float)(h * k)};
+    SDL_RenderCopyF(ren, panel, &from, &to);
+}
+#endif
+/* The contents of the status panel smaller, over the table */
 static void draw_panel(SDL_Rect r)
 {
     static u32 px[SCR_W * PANEL_H];
     enh_panel(px);
     SDL_UpdateTexture(panel, NULL, px, SCR_W * 4);
+#ifdef SIDES
+    double unit = r.w / (double)SCR_W, bottom = r.y + r.h - 4 * unit, edge = r.x < 100 * unit ? r.x : 100 * unit; /* into the sides, but not far away */
+    double left = r.x - edge + 6 * unit, right = r.x + r.w + edge - 6 * unit;
+#ifdef LOST_CONTINENT
+#define PLACE(i, k) ((int)M32(A_STATUS + 16 * (i) + 4 * (k)))
+    double k = unit * 3 / 4;
+    if (M32(A_MESSAGE) == 1 || M32(A_MESSAGE) == 3) {
+        int x = PLACE(0, 0), w = PLACE(0, 2);
+        if (x < 0 || w < 1 || x + w > SCR_W) return;
+        put(k, x, 0, w, PANEL_H, r.x + (x + w / 2.) * unit - w * k / 2, bottom - PANEL_H * k);
+        return;
+    }
+    int n = (int)M32(A_NPLAYERS), x = PLACE(1, 0), y = PLACE(1, 1) - PANEL_Y, w = PLACE(1, 2), h = PANEL_H - y;
+    if (x < 0 || y < 0 || w < 1 || h < 1 || x + w > SCR_W) return;
+    put(k, x, y, w, h, r.x + (x + w / 2.) * unit - w * k / 2, bottom - h * k);
+    for (int i = 0; i < n && i < 4; i++) {
+        x = PLACE(7 + i, 0), y = PLACE(7 + i, 1) - PANEL_Y, w = PLACE(7 + i, 2) - (i > 1 ? 18 : 0), h = PLACE(7 + i, 3);
+        int middle = PLACE(1, 0) + PLACE(1, 2) / 2; /* the balls are between the lower ones */
+        if (i == 1 && x + w > middle - 38) w = middle - 38 - x;
+        if (i == 3 && x < middle + 38) w -= middle + 38 - x, x = middle + 38;
+        if (x < 0 || y < 0 || w < 1 || h < 1 || x + w > SCR_W || y + h > PANEL_H) continue;
+        int below = i % 2 == 0 && n > i + 1; /* another player */
+        put(k, x, y, w, h, i > 1 ? right - w * k : left, bottom - (below ? 2 : 1) * h * k);
+    }
+#elif defined NASCAR /* narrow enough for the space between the plungers of the tables */
+    double k = (top + nlines - 2 - FLIPPERS_END) / 72.;
+    k = unit * (k > 0.66 ? 0.66 : k < 0.5 ? 0.5 : k), bottom += 2 * unit;
+    (void)left, (void)right;
+    put(k, 38, 4, 724, 72, r.x + r.w / 2. - 362 * k, bottom - 72 * k);
+#else /* pictures on the left, texts on the right, where no flipper is */
+    double k = unit * 0.8;
+    int w = 300;
+    put(k, 0, 0, FIELD_W, PANEL_H, left, bottom - PANEL_H * k);
+    for (int x = 180; x < 250; x++) /* long texts are smaller: white or yellow, centred */
+        for (int y = 56; y < 98 && w == 300; y++) {
+            u32 c = px[y * SCR_W + x], d = px[y * SCR_W + SCR_W - 1 - x];
+            if (((c >> 16 & 255) > 230 && (c >> 8 & 255) > 230) || ((d >> 16 & 255) > 230 && (d >> 8 & 255) > 230)) w = SCR_W - 2 * x + 16;
+        }
+    k *= 300. / w;
+    put(k, (SCR_W - w) / 2, 50, w, 50, right - w * k, bottom - 50 * k);
+#endif
+#else
     int w = r.w * 3 / 4, h = PANEL_H * w / SCR_W, y = r.y + r.h - h;
 #ifdef ULTRA_PINBALL /* balls and player on the left, score on the right */
     int left = w * 300 / SCR_W, right = w * 340 / SCR_W;
@@ -149,10 +217,11 @@ static void draw_panel(SDL_Rect r)
     SDL_RenderCopy(ren, panel, &sm, &dm);
     SDL_RenderCopy(ren, panel, &sr, &dr);
 #endif
+#endif
 }
-#else
-/* The tables of The Lost Continent have the shape of the screen and no status panel. On a wide
- * screen their edges go on at the sides: mirrored, more and more blurred and darker. */
+#ifdef SIDES
+/* These tables are still narrower than a wide screen. Their edges go on at the sides: mirrored,
+ * more and more blurred and darker. */
 #define SIDE_W (SCR_W / 4)
 #define SIDE_H (SCR_H / 4)
 static void draw_sides(SDL_Rect r)
@@ -161,11 +230,15 @@ static void draw_sides(SDL_Rect r)
     static u16 sharp[SIDE_H][SIDE_W][3], soft[SIDE_H][SIDE_W][3], h[SIDE_H][SIDE_W][3];
     static u32 out[SIDE_H][SIDE_W];
     enum { R = 5 };
+    const u32 *fb = wide ? px : g_fb;
     for (int y = 0; y < SIDE_H; y++)
         for (int x = 0; x < SIDE_W; x++)
             for (int c = 0; c < 3; c++) {
                 int v = 0;
-                for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) v += g_fb[(4 * y + j) * SCR_W + 4 * x + i] >> 8 * c & 255;
+                for (int j = 0; j < 4; j++) {
+                    int line = 4 * y + j < nlines ? top + 4 * y + j : top + nlines - 1;
+                    for (int i = 0; i < 4; i++) v += fb[line * SCR_W + 4 * x + i] >> 8 * c & 255;
+                }
                 sharp[y][x][c] = (u16)(v / (overlay_open() ? 64 : 16));
             }
 #define AT(i, n) ((i) < 0 ? 0 : (i) >= (n) ? (n) - 1 : (i))
@@ -199,7 +272,7 @@ static void draw_sides(SDL_Rect r)
             SDL_SetTextureScaleMode(t[s], SDL_ScaleModeLinear);
         }
         SDL_UpdateTexture(t[s], NULL, out, SIDE_W * 4);
-        SDL_Rect a = {s ? 0 : SIDE_W - n, 0, n, SIDE_H};
+        SDL_Rect a = {s ? 0 : SIDE_W - n, 0, n, lines() / 4};
         int w = n * r.w / SIDE_W;
         SDL_Rect to = {s ? r.x + r.w : r.x - w, r.y, w, r.h};
         SDL_RenderCopy(ren, t[s], &a, &to);
@@ -212,30 +285,30 @@ void video_present(int force)
     if (!force && (!g_dirty || t - last < 7)) return;
     last = t;
     g_dirty = 0;
-    SDL_UpdateTexture(tex, NULL, compose(), SCR_W * 4);
     int w, h;
     wide = enh_wide();
     SDL_GetRendererOutputSize(ren, &w, &h);
+    set_view(w, h);
+    SDL_UpdateTexture(tex, NULL, compose(), SCR_W * 4);
     SDL_Rect r = dest(w, h);
     SDL_Texture *s = tex;
-    SDL_Rect src = {0, 0, SCR_W, lines()};
+    SDL_Rect src = {0, top, SCR_W, lines()};
     if (big && (r.w % SCR_W || r.h % lines())) {
         SDL_SetRenderTarget(ren, big);
         SDL_RenderCopy(ren, tex, NULL, NULL);
         SDL_SetRenderTarget(ren, NULL);
         s = big;
-        src.w *= bigk, src.h *= bigk;
+        src.y *= bigk, src.w *= bigk, src.h *= bigk;
     }
     SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
     SDL_RenderClear(ren);
-#ifdef WHOLE_SCREEN
+#ifdef SIDES
     if (g_wide && r.x > 0) draw_sides(r);
 #endif
     SDL_RenderCopy(ren, s, &src, &r);
-    enh_render(ren, r);
-#ifndef WHOLE_SCREEN
+    int above = (int)((double)top * r.h / nlines + 0.5); /* the balls expect the picture from line 0 */
+    enh_render(ren, (SDL_Rect){r.x, r.y - above, r.w, r.h + above});
     if (wide) draw_panel(r);
-#endif
     if (shot_path[0]) save_window();
     SDL_RenderPresent(ren);
 }
