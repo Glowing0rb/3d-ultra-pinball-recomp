@@ -111,6 +111,11 @@ void hook_move_rail(void);
 void hook_move_forces(void);
 void hook_move_rest(void);
 void hook_sound(void);
+void hook_shadow(void);
+void hook_shadow_done(void);
+void hook_ball(void);
+void hook_ball_done(void);
+void hook_drawn(void);
 
 typedef struct { u32 addr; void (*fn)(void); } rt_func;
 typedef struct { u32 iat; const char *name; void (*fn)(void); } rt_import;

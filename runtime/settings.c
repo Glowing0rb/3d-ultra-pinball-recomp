@@ -98,7 +98,7 @@ int port_rate(int fps, int dir)
 void port_rate_text(int fps, char *out, size_t n)
 {
     if (fps > 0) snprintf(out, n, "up to %d fps", fps);
-    else snprintf(out, n, "%s", fps ? "unlimited" : "original (40 fps)");
+    else snprintf(out, n, "%s", fps ? "unlimited" : "original");
 }
 const char *port_rumble_text(int level)
 {

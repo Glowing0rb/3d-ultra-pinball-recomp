@@ -616,16 +616,6 @@ u32 tb_function(u32 module, const char *name)
     return 0;
 }
 
-/* ---------------------------------------------------------------- No improvements yet */
-int g_fps, g_vsync, g_wide, g_parts;
-u32 g_frames;
-void enh_init(void) {}
-int enh_idle(void) { return 0; }
-int enh_busy(void) { return 0; }
-int enh_presents(void) { return 0; }
-int enh_wide(void) { return 0; }
-void enh_render(SDL_Renderer *ren, SDL_Rect r) { (void)ren, (void)r; }
-int enh_stepping(void) { return 0; }
 u32 sos_library(const char *name) { return tb_library(name); }
 u32 sos_function(const char *name) { (void)name; return 0; }
 void sos_mix(float *out, int n, int rate) { (void)out, (void)n, (void)rate; }

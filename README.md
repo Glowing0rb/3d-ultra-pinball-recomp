@@ -140,9 +140,9 @@ beginning with the first arrow key or as soon as a gamepad is used.
 
 ## Display options
 
-The options are off by default and apply to the first three games. **NASCAR Pinball and Thrillride
-use a newer engine and do not have them yet**; they run as the original with 800x600 pixels. Change
-the options in the launcher, with *F10 → Display options* in a game, or in `PORT.INI`.
+The options are off by default. Change them in the launcher, with *F10 → Display options* in a
+game, or in `PORT.INI`. The details below are about the first three games; NASCAR Pinball and
+Thrillride use a newer engine, see the end of this section.
 
 - **Frame rate** (`FrameRate`): `0` = original (40 fps), `-1` = unlimited, any other number from
   40 = cap in fps. The game still calculates 40 steps per second, so physics and speed stay the
@@ -162,6 +162,15 @@ the options in the launcher, with *F10 → Display options* in a game, or in `PO
   almost filled and 16:9 screens keep narrow borders. Menus and videos stay 4:3.
   The tables of The Lost Continent have no status panel and already fill a 4:3 screen, so nothing
   is removed there. Instead, the picture continues at the sides: mirrored, blurred and darker.
+
+**NASCAR Pinball and Thrillride** calculate and show about 90 steps per second by themselves
+(800x600 pixels), flippers included.
+
+- **Frame rate** and **VSync** match the images to your screen: the balls are drawn at positions
+  between two steps, in full screen resolution, and appear up to 11 ms later. Physics and speed
+  stay the same. Everything else keeps its 90 images per second.
+- **Physics per image** has no effect there, a key is never more than one step of 11 ms away.
+- **Widescreen** continues the picture at the sides as in The Lost Continent.
 
 ## Vibration
 

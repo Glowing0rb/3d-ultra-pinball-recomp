@@ -120,8 +120,32 @@ LOST_CONTINENT = {
     0x407455: 'hook_move_rest',
 }
 GAMES['67b6fe08be195b5d2d9ccd912f1170bf104b3d040b80806f363e5b53ccd5c899'] = LOST_CONTINENT
-GAMES['62acae55ed42456d83ff55c6cace8ca073b231a039a8ea73f6749abd91574f8e'] = NASCAR = {0x41a4f0: 'hook_sound'}
-GAMES['8c344e2d49ffa44669841f007b4d59de4e6c87b8a5216a704666610720d3ed5e'] = THRILLRIDE = {0x427cb0: 'hook_sound'}
+GAMES['62acae55ed42456d83ff55c6cace8ca073b231a039a8ea73f6749abd91574f8e'] = NASCAR = {
+    0x41cbe6: 'hook_step',
+    0x4061bf: 'hook_physics',       # each step, there can be several per image
+    0x415ff0: 'hook_shadow',        # draws the shadow of a ball
+    0x416076: 'hook_shadow_done',
+    0x4160e0: 'hook_ball',
+    0x416167: 'hook_ball_done',
+    0x4157fd: 'hook_drawn',         # all sprites
+    0x41ccbb: 'hook_wait',
+    0x41ccc7: 'hook_wait_done',
+    0x41ccd1: 'hook_loop_end',
+    0x41a4f0: 'hook_sound',
+}
+GAMES['8c344e2d49ffa44669841f007b4d59de4e6c87b8a5216a704666610720d3ed5e'] = THRILLRIDE = {
+    0x42900f: 'hook_step',
+    0x40700f: 'hook_physics',
+    0x417350: 'hook_shadow',
+    0x4173e0: 'hook_shadow_done',
+    0x417450: 'hook_ball',
+    0x4175a2: 'hook_ball_done',
+    0x41614c: 'hook_drawn',
+    0x42910d: 'hook_wait',
+    0x429119: 'hook_wait_done',
+    0x429123: 'hook_loop_end',
+    0x427cb0: 'hook_sound',
+}
 HOOKS = {}
 DLL_BASE = 0x910000                 # libraries follow the stack, each at an address of its own
 

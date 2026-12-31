@@ -474,6 +474,19 @@ HLE(GetTimeZoneInformation) { memset(GP(ARG(0)), 0, 172); RET(1, 0); }
 static u32 skipped;
 void ticks_skip(u32 ms) { skipped += ms; }
 u32 ticks(void) { return SDL_GetTicks() - skipped + 100000; }
+/* Game clock with fractions of a millisecond, in step with ticks() */
+double fine_ticks(void)
+{
+    static u64 base;
+    static u32 ms;
+    if (!base) {
+        u32 t = SDL_GetTicks();
+        while ((ms = SDL_GetTicks()) == t) {}
+        base = SDL_GetPerformanceCounter();
+    }
+    double e = (double)(SDL_GetPerformanceCounter() - base) * 1000 / (double)SDL_GetPerformanceFrequency();
+    return e + (double)(u32)(ticks() - (SDL_GetTicks() - ms));
+}
 
 static struct { u32 id, cb, user, period, next; int periodic; } tm_[8];
 static u32 tm_id;

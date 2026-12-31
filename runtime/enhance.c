@@ -38,20 +38,6 @@ void enh_init(void)
     g_parts = port_int("FramePhysics", 0) != 0;
 }
 
-/* Game clock with fractions of a millisecond, in step with ticks() */
-static double fine_ticks(void)
-{
-    static u64 base;
-    static u32 ms;
-    if (!base) {
-        u32 t = SDL_GetTicks();
-        while ((ms = SDL_GetTicks()) == t) {}
-        base = SDL_GetPerformanceCounter();
-    }
-    double e = (double)(SDL_GetPerformanceCounter() - base) * 1000 / (double)SDL_GetPerformanceFrequency();
-    return e + (double)(u32)(ticks() - (SDL_GetTicks() - ms));
-}
-
 /* ---------------------------------------------------------------- Hooks in the main loop */
 static int parts; /* "Physics in parts" is in use */
 static void parts_step(void);

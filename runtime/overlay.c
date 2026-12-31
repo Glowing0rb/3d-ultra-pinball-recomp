@@ -165,8 +165,10 @@ static void overlay_display(void)
         add(g_fps ? 1 : 2, OPTION + 1, 0, b);
         snprintf(b, sizeof b, WIDE_LABEL "       < %s >", g_wide ? "on" : "off");
         add(1, OPTION + 2, 0, b);
+#ifndef TB_ENGINE /* their physics have 90 steps per second */
         snprintf(b, sizeof b, "Physics per image      < %s >", g_parts ? "on" : "off");
         add(g_fps ? 1 : 2, OPTION + 3, 0, b);
+#endif
         add(0, 0, 0, "");
         add(2, 0, 0, "Higher frame rates smooth the movement of the balls.");
         add(2, 0, 0, "The speed of the game stays the same.");
@@ -175,7 +177,9 @@ static void overlay_display(void)
 #else
         add(2, 0, 0, "Widescreen shows scores and messages on the table.");
 #endif
+#ifndef TB_ENGINE
         add(2, 0, 0, "Physics per image: flippers and balls react without delay.");
+#endif
         add(0, 0, 0, "");
         add(1, 1, 0, "Back");
         r = modal("Display options");
@@ -211,9 +215,7 @@ void overlay_toggle(void)
         }
         add(0, 0, 0, "Port");
         add(1, 9001, 0, "Fullscreen / window");
-#ifndef TB_ENGINE /* nothing to choose there yet */
         add(1, 9003, 0, "Display options");
-#endif
         snprintf(b, sizeof b, "Vibration              < %s >", port_rumble_text(g_rumble));
         add(1, OPTION, 0, b);
         add(1, 9002, 0, "Show controls");

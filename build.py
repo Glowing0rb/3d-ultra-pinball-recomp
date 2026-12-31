@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Builds 3-D Ultra Pinball, Creep Night or The Lost Continent natively for Windows, Linux and
-macOS from your own copy of the game. The script recognizes which of the three it is.
+"""Builds the games of the 3-D Ultra Pinball series natively for Windows, Linux and macOS from
+your own copy of the game. The script recognizes which of the five it is.
 
     python3 build.py --launcher            builds the launcher, which can do the rest
     python3 build.py <ISO, BIN or game folder> [--target linux|windows|macos|all]

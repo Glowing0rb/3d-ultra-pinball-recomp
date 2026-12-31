@@ -60,6 +60,7 @@ void sys_pump(void);  /* SDL events, timers, script test */
 void sys_events(void);
 void sys_yield(void); /* timers + display during long computations */
 u32 ticks(void);
+double fine_ticks(void); /* the same with fractions of a millisecond */
 void ticks_skip(u32 ms); /* exclude pauses (menu) from game time */
 void script_step(void);
 void timers_run(void);
