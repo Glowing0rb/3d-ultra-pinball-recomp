@@ -269,6 +269,83 @@ static void spell(int dx, int dy)
     user_char(name_[nname - 1]);
 }
 
+#ifdef TB_ENGINE
+/* The newer games ask for the names before a game, in text fields of their own. A on a field starts
+ * the same input. The letters go through the key routine of the field, which knows its limits. */
+static u32 field, to_end; /* id of the field, 0 = no input; time when the cursor goes to the end */
+static u32 find(u32 id)
+{
+    for (u32 c = M32(A_CONTROLS), n = 0; c && c < GUEST_SIZE - 0x200 && n < 512; c = M32(c + C_NEXT), n++) if (M32(c + C_ID) == id) return c;
+    return 0;
+}
+static int is_name(u32 id) { return id - A_NAME_ID < 4; }
+static int spelling(void)
+{
+    if (field && (!on || !pad_last() || sel != field || !item(field))) field = 0, g_dirty = 1;
+    return field != 0;
+}
+static const char *text(u32 c, int *n)
+{
+    u32 t = M32(c + F_TEXT);
+    const char *s = t && t < GUEST_SIZE - 0x100 ? GSTR(t) : "";
+    *n = (int)strlen(s);
+    return s;
+}
+static void type(u32 c, u32 vk, u32 ch)
+{
+    cpu_t regs = R;
+    u32 a[3] = {vk, ch, 0};
+#ifdef A_SHIFT_STATE
+    u32 shift = M32(A_SHIFT_STATE);
+    M32(A_SHIFT_STATE) = 0;
+#endif
+    R.ecx = c;
+    call_guest(F_FIELD_KEY, FIELD_ARGS, a);
+#ifdef A_SHIFT_STATE
+    M32(A_SHIFT_STATE) = shift;
+#endif
+    R = regs;
+}
+static void spell_field(int dx, int dy)
+{
+    u32 c = find(field);
+    int n, m;
+    if (!c) return;
+    g_dirty = 1;
+    type(c, 0x23, 0); /* End */
+    const char *s = text(c, &n);
+    char was = n ? s[n - 1] : ' ';
+    if (dx < 0) { if (n) type(c, 8, 8); return; }
+    if (dx > 0 || !n) { type(c, 0, was == ' ' || GAME_IS_NASCAR ? 'A' : 'a'); return; }
+    const char *p = strchr(letters, was);
+    int k = sizeof letters - 1, i = p ? (int)(p - letters) : 0;
+    if (GAME_IS_NASCAR && i >= 26 && i < 52) i -= 26; /* its font has capitals only */
+    if (p) do i = (i - dy + k) % k; while (GAME_IS_NASCAR && i >= 26 && i < 52);
+    type(c, 8, 8);
+    type(c, 0, (u8)letters[i]);
+    text(c, &m);
+    if (m < n) type(c, 0, (u8)was); /* too wide for the field */
+}
+static void field_start(void) { field = sel, to_end = 0, g_dirty = 1; }
+static void field_released(void) { if (field && !to_end) to_end = SDL_GetTicks() + 100; }
+static void field_update(void) /* the click has put the cursor somewhere in the name */
+{
+    if (!spelling() || !to_end || (i32)(SDL_GetTicks() - to_end) < 0 || to_end == 1) return;
+    u32 c = find(field);
+    if (c) type(c, 0x23, 0);
+    to_end = 1;
+}
+static void field_end(void) { field = 0, g_dirty = 1; }
+#else
+#define is_name(id) 0
+#define spelling() 0
+#define spell_field(dx, dy) (void)0
+#define field_start() (void)0
+#define field_end() (void)0
+#define field_released() (void)0
+#define field_update() (void)0
+#endif
+
 /* ---------------------------------------------------------------- Input */
 /* Keyboard. Returns the key for the game, 0 = used up here */
 int nav_key(int vk, int down, int repeat)
@@ -312,13 +389,15 @@ int nav_pad(int dx, int dy, int ok)
 {
     if (SHOOTER) return ok ? PK_PLUNGER : 0;
     if (MEMORY || PICKER) { turn(1); return ok ? PK_PLUNGER : dx < 0 ? PK_LEFT : dx > 0 ? PK_RIGHT : 0; }
-    if (ok) { if (!on) turn(1); else press(1, sel); }
+    if (ok && spelling()) { field_end(); return 0; }
+    if (ok) { if (!on) turn(1); else { press(1, sel); if (pressed && is_name(sel)) field_start(); } }
+    else if (spelling()) spell_field(dx, dy);
     else if (edit()) { turn(1); spell(dx, dy); }
     else move(dx, dy);
     return 0;
 }
-void nav_pad_release(void) { press(0, 0); }
-int nav_editing(void) { return edit(); }
+void nav_pad_release(void) { press(0, 0); field_released(); }
+int nav_editing(void) { return edit() || spelling(); }
 
 void nav_update(void)
 {
@@ -326,6 +405,7 @@ void nav_update(void)
     if (SDL_GetTicks() - t < 30) return;
     t = SDL_GetTicks();
     refresh();
+    field_update();
 }
 /* The games highlight what is under the pointer by the colour of its text. The newer ones do not do
  * that for names and the current choice (number of players, keyboard or gamepad), so change
@@ -373,11 +453,12 @@ void nav_draw(u32 *px)
     Item *s = on && ctx > 1 ? item(sel) : NULL;
     if (!s) return;
     highlight(px, s);
-    if (edit() && pad_last()) {
-        static const char hint[] = "D-pad: up/down letter, right next, left delete   A: OK";
-        int x = (SCR_W - 8 * (int)(sizeof hint - 1)) / 2, y;
-        user_editing(&y);
-        y += 100;
+    int name = pad_last() && is_name(sel);
+    if ((edit() && pad_last()) || name) {
+        const char *hint = name && !spelling() ? "A: change the name" : "D-pad: up/down letter, right next, left delete   A: OK";
+        int x = (SCR_W - 8 * (int)strlen(hint)) / 2, y;
+        if (name) y = SCR_H - 24;
+        else user_editing(&y), y += 100;
         for (int j = y - 4; j < y + 20 && j < SCR_H; j++) for (int i = x - 8; i < SCR_W - x + 8; i++) px[j * SCR_W + i] = 0x101010;
         overlay_text(px, SCR_W, SCR_H, x, y, hint, 0xffe060);
     }

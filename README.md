@@ -132,7 +132,8 @@ No menu or minigame needs a mouse. The selected button lights up as it does unde
 beginning with the first arrow key or as soon as a gamepad is used.
 
 - **Leaving a table:** Esc / Select, in NASCAR Pinball *F10 / Start → Main Menu*.
-- **High score name with a gamepad (first three games):** up/down changes the letter, right adds one, left or B deletes, A is OK.
+- **High score name with a gamepad:** up/down changes the letter, right adds one, left or B deletes, A is OK.
+  NASCAR Pinball and Thrillride ask for the names before a game: select the name and press A.
 - **Shooting Gallery and Ghostaga (Creep Night):** Enter, Space, the plunger key or any of A, B, X, Y, L1, R1 shoots.
 - **Goblins on the ropes (Creep Night):** left/right selects a skull, Enter, Space or A confirms.
 - **Key assignment by keyboard:** the arrow keys can be assigned like any other key, so they select

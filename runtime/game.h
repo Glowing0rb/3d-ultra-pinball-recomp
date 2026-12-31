@@ -164,6 +164,11 @@
 #define GAME_IS_NASCAR 1
 #define A_CONTROLS 0x454ebcu
 #define A_KEY_WANTED 0x451abcu
+#define A_NAME_ID 0x2b0du      /* text fields for the names of the players: control, key routine, text */
+#define F_FIELD_KEY 0x407b20u
+#define FIELD_ARGS 2
+#define F_TEXT 0x70u
+#define A_SHIFT_STATE 0x454f34u
 #define P_WINDOW 0x50
 #else
 #define GAME_TITLE "Thrillride"
@@ -173,6 +178,10 @@
 #define GAME_IS_NASCAR 0
 #define A_CONTROLS 0x48aa64u
 #define A_KEY_WANTED 0x478360u
+#define A_NAME_ID 0x2b0bu
+#define F_FIELD_KEY 0x43d420u
+#define FIELD_ARGS 3
+#define F_TEXT 0xb0u
 #define P_WINDOW 0x60
 #endif
 #define INI_FILE "PINBALL.INI"
