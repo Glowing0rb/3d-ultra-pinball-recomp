@@ -97,7 +97,7 @@ Steam and select the launcher or the program of a game. Do not enable Proton.
 
 ### macOS (experimental)
 
-**Nobody has run this build on a Mac yet.** Reports are welcome. It is a universal binary for
+**This build is not tested.** Reports are welcome. It is a universal binary for
 Apple silicon and Intel Macs with macOS 11 or newer.
 
     python3 build.py CD.iso
