@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   start:
     strategy:
@@ -48,7 +52,7 @@ jobs:
           sw_vers; uname -m; python3 --version
           file "$DIR/launcher"
           otool -L "$DIR/launcher"
-          if [ "$(uname -m)" = arm64 ]; then codesign -v "$DIR/launcher"; fi
+          if [ "$(uname -m)" = arm64 ]; then codesign -v -a arm64 "$DIR/launcher"; fi
 
       - name: Load the disassembler for this system
         run: |
@@ -69,6 +73,7 @@ jobs:
           2000 shot $PWD/shots/start.bmp
           6000 drop $RUNNER_TEMP/empty
           7000 shot $PWD/shots/drop.bmp
+          7500 key Return
           500 wait -
           1000 shot $PWD/shots/build.bmp
           1500 quit -
@@ -81,15 +86,16 @@ jobs:
           if kill -0 $pid 2>/dev/null; then echo "still running after a minute"; kill -9 $pid; fi
           code=0; wait $pid || code=$?
           cat shots/output.txt
-          find "$DIR" "$PWD" "$HOME/Library/Application Support" -maxdepth 3 -name '*.log' -newer script.txt -exec cp {} shots/ \; 2>/dev/null || true
+          find "$DIR" "$PWD" "$HOME/Library/Application Support" -maxdepth 3 -name '*.log' -not -path '*/shots/*' -newer script.txt -exec cp {} shots/ \; 2>/dev/null || true
           ls -l shots
           echo "exit code $code"
           test $code -eq 0
           test -s shots/start.bmp
           test -s shots/build.bmp
+          grep -q "No matching program found" shots/*.log
           for f in shots/*.bmp; do sips -s format png "$f" --out "${f%.bmp}.png" > /dev/null && rm "$f"; done
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: ${{ matrix.package }}-${{ matrix.os }}
